@@ -71,8 +71,10 @@ function loadClickPage() {
   const documentElement = make("html");
   const body = make("body");
   adopt(documentElement, body);
+  let selection = { isCollapsed: true, rangeCount: 0, removeAllRanges() {} };
   const sandbox = {
     Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_FRAGMENT_NODE: 11 },
+    ShadowRoot: class {},
     console,
     setTimeout() {},
     clearTimeout() {},
@@ -94,7 +96,7 @@ function loadClickPage() {
     navigator: { clipboard: { writeText(text) { copied.push(text); return Promise.resolve(); } } },
     window: {
       addEventListener(type, fn) { listen(type, fn); },
-      getSelection() { return { isCollapsed: true, removeAllRanges() {} }; }
+      getSelection() { return selection; }
     },
     document: {
       addEventListener() {},
@@ -112,6 +114,7 @@ function loadClickPage() {
     body,
     make,
     adopt,
+    setSelection(next) { selection = next; },
     fire(type, event) {
       for (const fn of listeners.get(type) || []) fn(event);
     }
@@ -160,4 +163,36 @@ test("a formula inside role=button keeps the control's click", async () => {
   await Promise.resolve();
   assert.notEqual(click.defaultPrevented, true);
   assert.deepEqual(page.copied, []);
+});
+
+test("Alt+Click copies formula with LaTeX delimiters", async () => {
+  const page = loadClickPage();
+  const inline = page.make("span", { "data-latex": "a+b" }, ["katex"]);
+  const block = page.make("span", { "data-latex": "c+d" }, ["katex-display"]);
+  page.adopt(page.body, inline);
+  page.adopt(page.body, block);
+
+  page.fire("pointerdown", clickEvent(inline));
+  page.fire("click", { ...clickEvent(inline), altKey: true });
+  page.fire("pointerdown", clickEvent(block));
+  page.fire("click", { ...clickEvent(block), altKey: true });
+  await Promise.resolve();
+  assert.deepEqual(page.copied, ["$a+b$", "$$\nc+d\n$$"]);
+});
+
+test("contextmenu keeps an active selection that covers the formula", () => {
+  const page = loadClickPage();
+  const formula = page.make("span", { "data-latex": "a+b" }, ["katex"]);
+  page.adopt(page.body, formula);
+  let cleared = false;
+  page.setSelection({
+    isCollapsed: false,
+    rangeCount: 1,
+    getRangeAt: () => ({ intersectsNode: node => node === formula }),
+    removeAllRanges() { cleared = true; }
+  });
+  const menu = clickEvent(formula);
+  page.fire("contextmenu", menu);
+  assert.notEqual(menu.defaultPrevented, true);
+  assert.equal(cleared, false);
 });

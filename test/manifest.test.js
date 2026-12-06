@@ -9,22 +9,27 @@ const root = path.join(__dirname, "..");
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
 
-test("manifest version matches package.json", () => {
+test("manifest metadata and version match package and store limits", () => {
   assert.equal(manifest.version, pkg.version);
+  assert.equal(typeof manifest.description, "string");
+  assert.ok(manifest.description.length > 0 && manifest.description.length <= 132);
 });
 
-test("browser version constraints cover MAIN world requirement", () => {
+test("browser version constraints and Firefox data collection metadata are valid", () => {
   const hasWorld = (manifest.content_scripts || []).some(script => script.world !== undefined);
   if (hasWorld) {
     assert.ok(Number.parseFloat(manifest.minimum_chrome_version) >= 111);
-    const geckoMin = manifest.browser_specific_settings?.gecko?.strict_min_version;
-    if (geckoMin !== undefined) {
-      assert.ok(Number.parseFloat(geckoMin) >= 128);
-    }
   }
+  const gecko = manifest.browser_specific_settings?.gecko;
+  assert.ok(gecko?.id && !gecko.id.endsWith("@local"));
+  assert.ok(Number.parseFloat(gecko.strict_min_version) >= 140);
+  assert.ok(gecko.data_collection_permissions?.required?.includes("none"));
 });
 
-test("all referenced scripts, stylesheets and web_accessible_resources exist", () => {
+test("all referenced icons, scripts, stylesheets and web_accessible_resources exist", () => {
+  for (const file of Object.values(manifest.icons || {})) {
+    assert.ok(fs.existsSync(path.join(root, file)), `Missing icon asset: ${file}`);
+  }
   for (const script of manifest.content_scripts || []) {
     for (const file of [...(script.js || []), ...(script.css || [])]) {
       assert.ok(fs.existsSync(path.join(root, file)), `Missing content script asset: ${file}`);
@@ -46,6 +51,10 @@ test("dist/latex-copy files match root source files byte-for-byte", () => {
     "content.css",
     "renderer.js",
     "README.md",
+    path.join("icons", "icon-16.png"),
+    path.join("icons", "icon-32.png"),
+    path.join("icons", "icon-48.png"),
+    path.join("icons", "icon-128.png"),
     path.join("vendor", "katex.min.js"),
     path.join("vendor", "LICENSE-KaTeX.txt")
   ];

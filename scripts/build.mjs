@@ -9,9 +9,13 @@ const version = pkg.version;
 
 const distRoot = path.join(root, "dist");
 const stageDir = path.join(distRoot, "latex-copy");
-const vendorDir = path.join(stageDir, "vendor");
+const chromeStage = path.join(distRoot, ".stage-chrome");
+const firefoxStage = path.join(distRoot, ".stage-firefox");
 
-fs.mkdirSync(vendorDir, { recursive: true });
+for (const dir of [stageDir, chromeStage, firefoxStage]) {
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+fs.mkdirSync(stageDir, { recursive: true });
 
 const files = [
   "manifest.json",
@@ -19,6 +23,10 @@ const files = [
   "content.css",
   "renderer.js",
   "README.md",
+  path.join("icons", "icon-16.png"),
+  path.join("icons", "icon-32.png"),
+  path.join("icons", "icon-48.png"),
+  path.join("icons", "icon-128.png"),
   path.join("vendor", "katex.min.js"),
   path.join("vendor", "LICENSE-KaTeX.txt")
 ];
@@ -26,6 +34,7 @@ const files = [
 for (const rel of files) {
   const src = path.join(root, rel);
   const dst = path.join(stageDir, rel);
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
   fs.copyFileSync(src, dst);
   const srcBuf = fs.readFileSync(src);
   const dstBuf = fs.readFileSync(dst);
@@ -41,18 +50,39 @@ for (const entry of fs.readdirSync(distRoot)) {
   }
 }
 
+function zipDirectory(srcDir, outPath) {
+  if (process.platform === "win32") {
+    const psStage = srcDir.replace(/[\\/]+$/, "").replace(/'/g, "''");
+    const psOut = outPath.replace(/'/g, "''");
+    execFileSync("powershell", [
+      "-NoProfile",
+      "-Command",
+      `Add-Type -AssemblyName System.IO.Compression.FileSystem; $src = '${psStage}'; $zip = [System.IO.Compression.ZipFile]::Open('${psOut}', 'Create'); try { Get-ChildItem -LiteralPath $src -Recurse -File | ForEach-Object { $entry = $_.FullName.Substring($src.Length + 1).Replace('\\', '/'); [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $entry) | Out-Null } } finally { $zip.Dispose() }`
+    ], { stdio: "inherit" });
+  } else {
+    execFileSync("zip", ["-r", "-q", outPath, "."], { cwd: srcDir, stdio: "inherit" });
+  }
+}
+
+function stageStoreManifest(targetDir, transform) {
+  fs.cpSync(stageDir, targetDir, { recursive: true });
+  const manifestPath = path.join(targetDir, "manifest.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  transform(manifest);
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+}
+
 const zipPath = path.join(distRoot, `chrome-latex-copy-v${version}.zip`);
 const xpiPath = path.join(distRoot, `firefox-latex-copy-v${version}.xpi`);
 
-if (process.platform === "win32") {
-  execFileSync("powershell", [
-    "-NoProfile",
-    "-Command",
-    `Compress-Archive -Path '${stageDir.replace(/'/g, "''")}\\*' -DestinationPath '${zipPath.replace(/'/g, "''")}' -Force`
-  ], { stdio: "inherit" });
-} else {
-  execFileSync("zip", ["-r", "-q", zipPath, "."], { cwd: stageDir, stdio: "inherit" });
+try {
+  stageStoreManifest(chromeStage, m => { delete m.browser_specific_settings; });
+  stageStoreManifest(firefoxStage, m => { delete m.minimum_chrome_version; });
+  zipDirectory(chromeStage, zipPath);
+  zipDirectory(firefoxStage, xpiPath);
+} finally {
+  fs.rmSync(chromeStage, { recursive: true, force: true });
+  fs.rmSync(firefoxStage, { recursive: true, force: true });
 }
 
-fs.copyFileSync(zipPath, xpiPath);
 console.log(`Built ${path.relative(root, zipPath)} and ${path.relative(root, xpiPath)}`);

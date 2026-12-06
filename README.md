@@ -1,93 +1,79 @@
 # LaTeX Copy
 
-[English](#english) | [中文说明](#中文说明)
+[English](#english) | [中文](#中文)
 
 ## English
 
-A browser extension for copying, editing, and re-rendering mathematical formulas on web pages.
+Copy, edit, and re-render math formulas on web pages.
 
-### Features
+### How to Use
 
-* **Click to Copy**: Left-click any rendered formula to copy its raw LaTeX source to the clipboard.
-* **In-Place Editing**: Right-click (or long-press on touch devices) to open a floating editor, modify the LaTeX source, and re-render the formula directly on the page. Original formulas can be restored at any time via **Restore**.
-* **Selection Copy as Markdown**: Selecting page text that includes formulas and pressing `Ctrl+C` / `Cmd+C` converts the formulas into inline (`$...$`) or block (`$$...$$`) LaTeX format.
-* **Theme Adaptation**: Automatically adapts to the light or dark color scheme of the host page.
+| Action | How |
+| :--- | :--- |
+| **Copy LaTeX** | Left-click a formula |
+| **Copy with `$...$` / `$$...$$`** | `Alt` + Left-click a formula |
+| **Copy text & formulas as Markdown** | Select across text and formulas, then press `Ctrl/⌘+C` |
+| **Inspect or edit in place** | Right-click a formula, or long-press on touch |
 
-### Usage & Shortcuts
-
-| Action                         | Mouse / Touch                            | Keyboard Shortcut                |
-| :----------------------------- | :--------------------------------------- | :------------------------------- |
-| **Copy LaTeX**                 | Left-click formula                       | —                                |
-| **Edit Formula**               | Right-click / Long-press                 | —                                |
-| **Copy Selection as Markdown** | Select text containing formulas and copy | `Ctrl+C` / `Cmd+C`               |
-| **Close Editor**               | Click the close button                   | `Esc`                            |
-| **Apply Render**               | Click **Render** *(MathJax)*             | `Ctrl+Enter` / `Cmd+Enter`       |
-| **Restore Original**           | Click **Restore**                        | —                                |
-
-> **Note**: KaTeX formulas support real-time rendering during input. MathJax formulas require pressing `Ctrl+Enter` (`Cmd+Enter`) or clicking **Render** to apply changes.
+Inside the floating editor:
+- **KaTeX** updates live as you type; **MathJax** applies changes on **Render** or `Ctrl/⌘+Enter`.
+- Click **Copy** to copy the current source, **Restore** to revert to the original formula, or press `Esc` to close.
+- Right-clicking inside selected text or holding `Shift` opens the browser's normal context menu.
 
 ### Compatibility
 
-* **Rendering Engines**: KaTeX, MathJax (v2, v3, v4), MediaWiki Math (`.mwe-math-element`), MathML, and SVG math elements.
-* **Page Types**: Static HTML documents and dynamic single-page applications (SPAs).
-* **Browsers**: Chromium-based browsers (v111+) and Firefox (v128+).
+- **Math engines**: KaTeX, MathJax v2–v4, Wikipedia math, MathML, and common SVG math on static pages and SPAs.
+- **Themes**: Matches the page's light or dark background.
+- **Browsers**: Chromium 111+ and Firefox 140+.
 
-### Installation
+### Install
 
-1. Download the packaged extension from the [Releases](../../releases) page. (Both unsigned actually)
-2. Open the extension management page in your browser:
-    * **Chromium**: Open `chrome://extensions/`, enable **Developer mode**, unzip the package, and load the unpacked directory. You can drag that directory onto the page.
-    * **Firefox**: Open `about:debugging#/runtime/this-firefox` and load the `.xpi` as a temporary add-on. Release Firefox will not install this unsigned package from `about:addons`.
+Download the unsigned package from [Releases](../../releases):
+
+- **Chromium**: Open `chrome://extensions/`, enable **Developer mode**, unzip the `.zip`, and load the unpacked folder or drag it onto the page.
+- **Firefox**: Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and select the `.xpi`. Release Firefox does not install unsigned add-ons from `about:addons`.
 
 ---
 
-## 中文说明
+## 中文
 
-用于在网页中复制、编辑及重新渲染数学公式的浏览器扩展。
+在网页上复制、编辑并就地重渲染数学公式。
 
-### 功能特性
+### 使用方式
 
-* **单击复制**：左键单击网页中的数学公式，即可将其原始 LaTeX 源码复制到剪贴板。
-* **就地编辑与渲染**：右键单击公式（触控设备为长按）可打开悬浮编辑器，修改 LaTeX 源码并在原位置重新渲染。点击 **Restore** 即可恢复初始状态。
-* **选中文本复制为 Markdown**：框选包含数学公式的网页内容并执行复制（`Ctrl+C` / `Cmd+C`）时，扩展会自动将其中的公式转换为行内（`$...$`）或块级（`$$...$$`）LaTeX 格式。
-* **主题自适应**：根据当前网页的配色方案自动切换浅色或深色界面。
+| 功能 | 操作 |
+| :--- | :--- |
+| **复制裸 LaTeX 源码** | 左键单击公式 |
+| **复制带 `$...$` / `$$...$$` 源码** | `Alt` + 左键单击公式 |
+| **划选内容复制为 Markdown** | 框选包含公式的文本后按 `Ctrl/⌘+C` |
+| **查看或就地编辑公式** | 右键单击公式，触控设备长按 |
 
-### 操作说明与快捷键
-
-| 操作                | 鼠标 / 触控操作                | 键盘快捷键                             |
-| :------------------ | :----------------------------- | :------------------------------------- |
-| **复制 LaTeX 源码** | 左键单击公式                   | —                                      |
-| **打开编辑器**      | 右键单击 / 长按公式            | —                                      |
-| **复制为 Markdown** | 划选包含公式的文本并复制       | `Ctrl+C` / `Cmd+C`                     |
-| **关闭编辑器**      | 点击关闭按钮                   | `Esc`                                  |
-| **提交渲染**        | 点击 **Render** *(仅 MathJax)* | `Ctrl+Enter` / `Cmd+Enter`             |
-| **恢复初始公式**    | 点击 **Restore**               | —                                      |
-
-> **说明**：使用 KaTeX 渲染的公式在输入时支持实时预览渲染；使用 MathJax 渲染的公式在修改后需按 `Ctrl+Enter`（`Cmd+Enter`）或点击 **Render** 按钮应用更改。
+在悬浮编辑器中：
+- **KaTeX** 输入时实时预览；**MathJax** 修改后点击 **Render** 或按 `Ctrl/⌘+Enter` 生效。
+- 可随时点击 **Copy** 复制当前源码、**Restore** 恢复原始公式，或按 `Esc` 关闭。
+- 在已划选文本上右键，或按住 `Shift` 右键，可打开浏览器原生菜单。
 
 ### 兼容性
 
-* **公式引擎**：KaTeX、MathJax (v2, v3, v4)、MediaWiki 数学公式 (`.mwe-math-element`)、原生 MathML 及常见 SVG 数学公式。
-* **网页类型**：支持静态网页及基于前端框架构建的动态单页应用（SPA）。
-* **浏览器版本**：Chromium 内核浏览器 (111+) 与 Firefox (128+)。
+- **公式类型**：KaTeX、MathJax v2–v4、维基百科公式、MathML 及常见 SVG 公式，支持静态页与单页应用。
+- **外观**：自动适配网页的浅色或深色背景。
+- **浏览器**：Chromium 111+ 与 Firefox 140+。
 
-### 安装方法
+### 安装
 
-1. 前往本仓库的 [Releases](../../releases) 页面下载打包好的扩展文件。（都是未签名的）
-2. 在浏览器中加载扩展：
-    * **Chromium 内核浏览器**：打开 `chrome://extensions/`，开启**开发者模式**，解压压缩包后加载该目录。也可以把解压后的目录拖进这个页面。
-    * **Firefox**：打开 `about:debugging#/runtime/this-firefox`，把 `.xpi` 作为临时附加组件加载。
+前往 [Releases](../../releases) 下载未签名打包文件：
+
+- **Chromium**：打开 `chrome://extensions/`，开启**开发者模式**，解压 `.zip` 后加载该目录或直接拖入页面。
+- **Firefox**：打开 `about:debugging#/runtime/this-firefox`，点击**临时载入附加组件**并选择 `.xpi`。正式版 Firefox 不支持从 `about:addons` 安装未签名扩展。
+
+---
 
 ## License
 
 [MIT](LICENSE)
 
----
-
----
-
 ## Contributing?
 
-It's just another AI-slop program, so use your AI Agent to improve it as well (yep).
+It's just another AI-slop project, so use your AI agent to improve it as well (yep).
 
 这只是又一个 AI-slop 项目，所以你也可以直接让你的 AI 助手去改进它。

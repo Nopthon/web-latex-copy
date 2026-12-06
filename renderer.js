@@ -10,6 +10,11 @@
     const request = target.dataset.latexCopyRequest;
     const tex = target.dataset.latexCopyTex;
     const displayMode = target.dataset.latexCopyDisplay === "true";
+    const cancelDisconnected = () => {
+      target.dataset.latexCopyStatus = "error";
+      target.dataset.latexCopyError = "Rendering was cancelled.";
+      target.dispatchEvent(new Event("latex-copy-rendered"));
+    };
     try {
       if (typeof self.katex?.render !== "function") {
         if (!library) {
@@ -24,11 +29,7 @@
         }
       }
       if (!target.isConnected || target.dataset.latexCopyRequest !== request) {
-        if (!target.isConnected) {
-          target.dataset.latexCopyStatus = "error";
-          target.dataset.latexCopyError = "Rendering was cancelled.";
-          target.dispatchEvent(new Event("latex-copy-rendered"));
-        }
+        if (!target.isConnected) cancelDisconnected();
         return;
       }
       if (typeof self.katex?.render !== "function") throw new Error("The bundled KaTeX failed to load.");
@@ -39,12 +40,7 @@
       });
       target.dataset.latexCopyStatus = "ok";
     } catch (cause) {
-      if (!target.isConnected) {
-        target.dataset.latexCopyStatus = "error";
-        target.dataset.latexCopyError = "Rendering was cancelled.";
-        target.dispatchEvent(new Event("latex-copy-rendered"));
-        return;
-      }
+      if (!target.isConnected) { cancelDisconnected(); return; }
       if (target.dataset.latexCopyRequest !== request) return;
       target.dataset.latexCopyStatus = "error";
       target.dataset.latexCopyError = cause.message || "Could not render this formula.";

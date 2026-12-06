@@ -8,17 +8,18 @@ const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "..", "content.js"), "utf8");
 
-function loadApi() {
+function loadApi(extraWindow = {}, extraSandbox = {}) {
   let api;
   const sandbox = {
-    window: { addEventListener() {} },
+    window: { addEventListener() {}, ...extraWindow },
     document: { addEventListener() {} },
     Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_FRAGMENT_NODE: 11 },
     DOMParser: class { parseFromString() { return { body: { textContent: "" } }; } },
     setTimeout,
     clearTimeout,
     console,
-    __latexCopyTestHook(value) { api = value; }
+    __latexCopyTestHook(value) { api = value; },
+    ...extraSandbox
   };
   vm.runInNewContext(source, sandbox, { filename: "content.js" });
   assert.ok(api);
@@ -519,6 +520,7 @@ function loadMathJax2Page() {
     documentElement,
     observers,
     copied,
+    makeElement,
     mountMathJax2Formula,
     fire(type, event) {
       for (const fn of windowListeners.get(type) || []) fn(event);
@@ -618,4 +620,238 @@ test("mathjax 2 edit and cross-session restore cleanly reverts DOM, source and e
   await Promise.resolve();
   assert.deepEqual(page.copied, ["n"]);
   crossSessionHold.disconnect();
+});
+
+test("safety checks reject inline event handlers beyond onerror", () => {
+  const api = loadApi();
+  assert.equal(api.katexMarkupSafe('<span class="katex">1</span>'), true);
+  assert.equal(api.katexMarkupSafe('<span class="katex" onload="alert(1)">1</span>'), false);
+  assert.equal(api.katexMarkupSafe('<span class="katex" onfocus="x">1</span>'), false);
+  assert.equal(api.mathJaxNodeSafe({
+    localName: "mjx-container",
+    outerHTML: '<mjx-container onload="x"></mjx-container>',
+    querySelector() { return null; }
+  }), false);
+});
+
+test("needsPageSources skips MathJax v3 assistive MathML and scriptMarkdown skips non-math JSON", () => {
+  let parseCalls = 0;
+  const container = {
+    nodeType: 1,
+    localName: "mjx-container",
+    parentElement: null,
+    parentNode: null,
+    matches: sel => sel.split(",").some(s => s.trim() === "mjx-container"),
+    closest: () => null,
+    getAttribute: () => null,
+    querySelector: () => null,
+    getRootNode: () => ({ host: null })
+  };
+  const assistive = {
+    nodeType: 1,
+    localName: "mjx-assistive-mml",
+    parentElement: container,
+    matches: sel => sel.split(",").some(s => s.trim() === "mjx-assistive-mml"),
+    closest: sel => (sel.includes("mjx-assistive-mml") ? assistive : null)
+  };
+  const math = {
+    nodeType: 1,
+    localName: "math",
+    parentElement: assistive,
+    matches: sel => sel.split(",").some(s => s.trim() === "math"),
+    closest: sel => (sel.includes("mjx-assistive-mml") ? assistive : null),
+    getAttribute: () => null,
+    querySelector: () => null,
+    getRootNode: () => ({ host: null })
+  };
+  const api = loadApi({
+    MathJax: {
+      startup: {
+        document: {
+          getMathItemsWithin() {
+            return [{ inputJax: { name: "TeX" }, typesetRoot: container, math: "x^2", display: false }];
+          }
+        }
+      }
+    }
+  }, {
+    document: {
+      addEventListener() {},
+      documentElement: {
+        matches: () => false,
+        querySelector: sel => (sel === "mjx-container" ? container : null)
+      },
+      querySelectorAll: () => [container, math]
+    },
+    JSON: {
+      parse(...args) {
+        parseCalls++;
+        return JSON.parse(...args);
+      }
+    }
+  });
+  assert.equal(api.needsPageSources(), false);
+  assert.equal(api.scriptMarkdown({ textContent: '{"hello":"world"}' }).length, 0);
+  assert.equal(parseCalls, 0);
+});
+
+test("renderEdited ignores late MathJax v3 results when isStale is true", async () => {
+  let resolveRender;
+  let stale = false;
+  const target = {
+    nodeType: 1,
+    localName: "mjx-container",
+    style: {},
+    replaced: false,
+    matches: sel => sel.split(",").some(s => s.trim() === "mjx-container"),
+    querySelector: () => null,
+    getAttribute: () => null,
+    setAttribute() {},
+    replaceChildren() { this.replaced = true; }
+  };
+  const api = loadApi({
+    MathJax: {
+      tex2svgPromise(tex) {
+        if (tex === "1") {
+          return Promise.resolve({
+            localName: "mjx-container",
+            outerHTML: "<mjx-container></mjx-container>",
+            querySelector: () => null
+          });
+        }
+        return new Promise(resolve => { resolveRender = resolve; });
+      }
+    }
+  });
+  const pending = api.renderEdited(target, { tex: "y", display: false }, "mathjax-svg", { visualSize: "1em" }, () => stale);
+  await new Promise(r => setTimeout(r, 10));
+  stale = true;
+  resolveRender({
+    localName: "mjx-container",
+    style: {},
+    attributes: [],
+    childNodes: [{ nodeType: 1 }],
+    querySelector: () => null
+  });
+  await pending;
+  assert.equal(target.replaced, false);
+});
+
+test("darkTheme parses CSS Color 4 backgrounds and editHolds uses WeakMap", () => {
+  const styles = new WeakMap();
+  const api = loadApi({}, {
+    getComputedStyle: node => styles.get(node) || { backgroundColor: "rgba(0, 0, 0, 0)", color: "rgb(0, 0, 0)", colorScheme: "light" }
+  });
+  assert.equal(Object.prototype.toString.call(api.editHolds), "[object WeakMap]");
+  const makeNode = (bg, parent = null) => {
+    const node = { nodeType: 1, parentElement: parent, getRootNode: () => ({ host: null }) };
+    styles.set(node, { backgroundColor: bg, color: "rgb(0, 0, 0)", colorScheme: "light" });
+    return node;
+  };
+  assert.equal(api.darkTheme(makeNode("oklch(0.985 0.002 247.839)")), false);
+  assert.equal(api.darkTheme(makeNode("oklch(0.2 0.02 250)")), true);
+  assert.equal(api.darkTheme(makeNode("color(srgb 1 1 1)")), false);
+  const darkParent = makeNode("rgb(20, 20, 20)");
+  assert.equal(api.darkTheme(makeNode("oklch(0.98 0.01 250 / 0.1)", darkParent)), true);
+});
+
+test("holdEdited disconnect cancels in-flight MathJax 3 render before DOM overwrite", async () => {
+  let resolveRender;
+  let observer;
+  const target = {
+    nodeType: 1,
+    localName: "mjx-container",
+    isConnected: true,
+    innerHTML: "pristine",
+    style: {},
+    parentNode: null,
+    childNodes: [],
+    attributes: [],
+    replaced: false,
+    getAttributeNames: () => [],
+    getAttribute: () => null,
+    setAttribute() {},
+    removeAttribute() {},
+    matches: sel => sel.split(",").some(s => s.trim() === "mjx-container"),
+    querySelector: () => null,
+    cloneNode() { return { ...this, innerHTML: this.innerHTML, attributes: [], childNodes: [] }; },
+    replaceChildren() { this.replaced = true; }
+  };
+  const api = loadApi({
+    MathJax: {
+      tex2svgPromise(tex) {
+        if (tex === "1") {
+          return Promise.resolve({
+            localName: "mjx-container",
+            outerHTML: "<mjx-container></mjx-container>",
+            querySelector: () => null
+          });
+        }
+        return new Promise(resolve => { resolveRender = resolve; });
+      }
+    }
+  }, {
+    MutationObserver: class {
+      constructor(cb) { this.cb = cb; observer = this; }
+      observe() {}
+      disconnect() {}
+    }
+  });
+  const holder = api.holdEdited(target, { tex: "y", display: false }, { innerHTML: "pristine" }, "mathjax-svg", { visualSize: "1em" });
+  observer.cb([]);
+  await new Promise(r => setTimeout(r, 10));
+  holder.disconnect();
+  resolveRender({
+    localName: "mjx-container",
+    style: {},
+    attributes: [],
+    childNodes: [{ nodeType: 1 }],
+    querySelector: () => null
+  });
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(target.replaced, false);
+});
+
+test("holdEdited disconnect prevents zombie follow after pending MathJax 2 render", async () => {
+  const page = loadMathJax2Page();
+  const f1 = page.mountMathJax2Formula("MathJax-Element-1", "n");
+  const pristine = f1.outer.cloneNode(true);
+  let releaseText;
+  const origText = f1.jax.Text.bind(f1.jax);
+  f1.jax.Text = newTex => new Promise(resolve => {
+    releaseText = () => resolve(origText(newTex));
+  });
+
+  const holder = page.api.holdEdited(f1.outer, { tex: "m", display: false }, pristine, "mathjax-svg", {});
+  const holdObs = page.observers.at(-1);
+  holdObs.trigger();
+  await new Promise(r => setTimeout(r, 10));
+
+  holder.disconnect();
+  releaseText();
+  await new Promise(r => setTimeout(r, 10));
+
+  const nextNode = f1.script.previousElementSibling;
+  assert.equal(holdObs.disconnected, true);
+  assert.deepEqual(holdObs.targets, []);
+  assert.equal(page.api.editHolds.get(nextNode), undefined);
+});
+
+test("editor omits Render/Restore on non-renderable engines and exposes Copy", async () => {
+  const page = loadMathJax2Page();
+  const formula = page.makeElement("span", { "data-latex": "x+y" }, ["mwe-math-element"]);
+  page.body.append(formula);
+  page.fire("contextmenu", {
+    button: 0, detail: 1, pointerId: 1, pointerType: "mouse", clientX: 1, clientY: 1,
+    ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+    composedPath: () => [formula], preventDefault() {}, stopImmediatePropagation() {}
+  });
+  const editorHost = page.documentElement.children.find(c => c.classList.contains("latex-copy-editor"));
+  assert.ok(editorHost);
+  const buttons = editorHost.shadowRoot.querySelector("footer").querySelectorAll("button");
+  assert.deepEqual(buttons.map(b => b.textContent), ["Copy"]);
+  assert.equal(buttons[0].classList.contains("primary"), true);
+  buttons[0].dispatchEvent({ type: "click" });
+  await Promise.resolve();
+  assert.deepEqual(page.copied, ["x+y"]);
 });

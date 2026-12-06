@@ -73,6 +73,9 @@ test("formulas inside link destinations and HTML attributes are ignored", () => 
   assert.deepEqual(plain(api.markdownMath("[$x$](http://e/$y$)").formulas), [
     { tex: "x", display: false }
   ]);
+  assert.deepEqual(plain(api.markdownMath("[$x$](http://e/a\\(b\\)/$y$)").formulas), [
+    { tex: "x", display: false }
+  ]);
   assert.deepEqual(plain(api.markdownMath('<span data-x="$z$">hi</span> $w$').formulas), [
     { tex: "w", display: false }
   ]);
@@ -81,6 +84,9 @@ test("formulas inside link destinations and HTML attributes are ignored", () => 
 test("indented code is literal, not math", () => {
   assert.deepEqual(plain(api.markdownMath("    $x$\n\n$y$").formulas), [
     { tex: "y", display: false }
+  ]);
+  assert.deepEqual(plain(api.markdownMath("```\n$a$\n```\n    $b$\n\n$c$").formulas), [
+    { tex: "c", display: false }
   ]);
   const code = api.markdownMath("```\n<div> $x$\n```\nAfter");
   assert.equal(code.formulas.length, 0);

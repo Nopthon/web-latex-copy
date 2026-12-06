@@ -1,5 +1,4 @@
-.latex-copy-hover {
-  cursor: default !important;
+.latex-copy-hover, .latex-copy-editing {
   background-color: rgba(100, 116, 139, 0.06) !important;
   outline: 1px solid rgba(100, 116, 139, 0.22) !important;
   outline-offset: 2px !important;
@@ -7,7 +6,7 @@
   -webkit-box-decoration-break: clone !important;
   box-decoration-break: clone !important;
 }
-.latex-copy-hover * { cursor: default !important; }
+.latex-copy-hover, .latex-copy-hover * { cursor: default !important; }
 .latex-copy-toast {
   all: initial;
   position: fixed !important;
@@ -33,14 +32,6 @@
   width: min(560px, calc(100% - 24px)) !important;
 }
 .latex-copy-editor[data-out-of-view] { visibility: hidden !important; pointer-events: none !important; }
-.latex-copy-editing {
-  background-color: rgba(100, 116, 139, 0.06) !important;
-  outline: 1px solid rgba(100, 116, 139, 0.22) !important;
-  outline-offset: 2px !important;
-  border-radius: 4px !important;
-  -webkit-box-decoration-break: clone !important;
-  box-decoration-break: clone !important;
-}
 .latex-copy-connector {
   all: initial;
   position: fixed !important;

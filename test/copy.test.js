@@ -110,6 +110,7 @@ const window = {
 };
 const sandbox = {
   window, document, Node, NodeFilter: { SHOW_ELEMENT: 1 },
+  ShadowRoot: class {}, Range: { START_TO_START: 0, END_TO_END: 2 },
   getComputedStyle: window.getComputedStyle, globalThis: null
 };
 sandbox.globalThis = sandbox;
@@ -294,4 +295,114 @@ test("copy writes Markdown and blocks later page handlers only when every formul
   const incomplete = fire(broken);
   assert.equal(incomplete.defaultPrevented, false);
   assert.equal(incomplete.stopped, false);
+
+  const stored = new Map();
+  const multi = {
+    cancelable: true,
+    defaultPrevented: false,
+    stopped: false,
+    clipboardData: {
+      clearData() { stored.clear(); },
+      setData(type, value) { stored.set(type, value); },
+      getData(type) { return stored.get(type) ?? ""; }
+    },
+    composedPath() { return [root]; },
+    preventDefault() { multi.defaultPrevented = true; },
+    stopPropagation() { multi.stopped = true; },
+    stopImmediatePropagation() {}
+  };
+  window.getSelection = () => ({
+    isCollapsed: false,
+    rangeCount: 2,
+    getRangeAt: index => {
+      const target = index === 0 ? root : plain;
+      return { ...rangeOf(target), commonAncestorContainer: target };
+    }
+  });
+  listeners.window.copy[0](multi);
+  assert.equal(multi.defaultPrevented, true);
+  assert.equal(multi.clipboardData.getData("text/plain"), "see $x^2$\n\nno math");
+});
+
+test("partial table selection omits unselected rows and code blocks escape triple backticks", () => {
+  const table = make("table");
+  const tbody = make("tbody");
+  const row1 = make("tr");
+  const row2 = make("tr");
+  const cell1 = make("td");
+  const cell2 = make("td");
+  adopt(cell1, text("skip"));
+  adopt(cell2, text("keep"));
+  adopt(row1, cell1);
+  adopt(row2, cell2);
+  adopt(tbody, row1);
+  adopt(tbody, row2);
+  adopt(table, tbody);
+  const included = new Set([table, tbody, row2, cell2, cell2.childNodes[0]]);
+  const tableRange = {
+    startContainer: row2,
+    startOffset: 0,
+    endContainer: row2,
+    endOffset: 1,
+    intersectsNode: node => included.has(node)
+  };
+  assert.equal(hook.serialize(tableRange, table, new Map()).text, "| keep |\n| --- |");
+
+  const pre = make("pre");
+  const code = make("code", {}, ["language-md"]);
+  adopt(code, text("```js\nx\n```"));
+  adopt(pre, code);
+  assert.equal(copied(pre), "````md\n```js\nx\n```\n````");
+});
+
+test("selection copy finds formulas nested inside descendant ShadowRoot", () => {
+  const container = make("div");
+  const custom = make("x-math");
+  const shadow = Object.assign(new sandbox.ShadowRoot(), {
+    nodeType: 11,
+    childNodes: [],
+    children: [],
+    host: custom,
+    matches: () => false
+  });
+  custom.shadowRoot = shadow;
+  const formula = make("span", { "data-latex": "a^2" }, ["katex"]);
+  formula.getRootNode = () => shadow;
+  const glyph = text("a²");
+  glyph.getRootNode = () => shadow;
+  adopt(formula, glyph);
+  adopt(shadow, formula);
+  adopt(container, text("see "));
+  adopt(container, custom);
+
+  const range = {
+    startContainer: container,
+    startOffset: 0,
+    endContainer: container,
+    endOffset: 2,
+    commonAncestorContainer: container,
+    compareBoundaryPoints: () => 0,
+    intersectsNode: node => node === container || descendants(container).includes(node) || container.childNodes.includes(node)
+  };
+  assert.equal(hook.containsMath(range, container), true);
+
+  const stored = new Map();
+  const event = {
+    cancelable: true,
+    defaultPrevented: false,
+    stopped: false,
+    clipboardData: {
+      clearData() { stored.clear(); },
+      setData(type, value) { stored.set(type, value); },
+      getData(type) { return stored.get(type) ?? ""; }
+    },
+    composedPath() { return [container]; },
+    preventDefault() { event.defaultPrevented = true; },
+    stopPropagation() { event.stopped = true; },
+    stopImmediatePropagation() {}
+  };
+  window.getSelection = () => ({ isCollapsed: false, rangeCount: 1, getRangeAt: () => range });
+  listeners.window.copy[0](event);
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(stored.get("text/plain"), "see $a^2$");
 });
