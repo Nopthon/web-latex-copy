@@ -18,7 +18,7 @@ function loadApi(extraWindow = {}, extraSandbox = {}) {
     setTimeout,
     clearTimeout,
     console,
-    __latexCopyTestHook(value) { api = value; },
+    __texpeelTestHook(value) { api = value; },
     ...extraSandbox
   };
   vm.runInNewContext(source, sandbox, { filename: "content.js" });
@@ -469,7 +469,7 @@ function loadMathJax2Page() {
     window,
     document,
     globalThis: null,
-    __latexCopyTestHook(value) { api = value; }
+    __texpeelTestHook(value) { api = value; }
   };
   sandbox.globalThis = sandbox;
   vm.runInNewContext(source, sandbox, { filename: "content.js" });
@@ -572,7 +572,7 @@ test("mathjax 2 edit and cross-session restore cleanly reverts DOM, source and e
 
   // Session 1: right-click formula, edit to "m", click Render.
   page.fire("contextmenu", eventBase(f1.outer));
-  let editorHost = page.documentElement.children.find(c => c.classList.contains("latex-copy-editor"));
+  let editorHost = page.documentElement.children.find(c => c.classList.contains("texpeel-editor"));
   assert.ok(editorHost);
   let textarea = editorHost.shadowRoot.querySelector("textarea");
   assert.equal(textarea.value, "n");
@@ -598,7 +598,7 @@ test("mathjax 2 edit and cross-session restore cleanly reverts DOM, source and e
 
   // Session 2: reopen editor on editedNode, verify source is "m", click Restore.
   page.fire("contextmenu", eventBase(editedNode));
-  editorHost = page.documentElement.children.find(c => c.classList.contains("latex-copy-editor"));
+  editorHost = page.documentElement.children.find(c => c.classList.contains("texpeel-editor"));
   assert.ok(editorHost);
   textarea = editorHost.shadowRoot.querySelector("textarea");
   assert.equal(textarea.value, "m");
@@ -846,7 +846,7 @@ test("editor omits Render/Restore on non-renderable engines and exposes Copy", a
     ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
     composedPath: () => [formula], preventDefault() {}, stopImmediatePropagation() {}
   });
-  const editorHost = page.documentElement.children.find(c => c.classList.contains("latex-copy-editor"));
+  const editorHost = page.documentElement.children.find(c => c.classList.contains("texpeel-editor"));
   assert.ok(editorHost);
   const buttons = editorHost.shadowRoot.querySelector("footer").querySelectorAll("button");
   assert.deepEqual(buttons.map(b => b.textContent), ["Copy"]);

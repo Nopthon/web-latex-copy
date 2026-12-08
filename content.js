@@ -8,7 +8,7 @@
   const TEX = 'annotation[encoding="application/x-tex"],annotation[encoding="application/x-latex"]';
   const SKIP = "script,style,noscript,template,.MathJax_Preview,mjx-assistive-mml";
   const EDITOR = "input,textarea,select";
-  const IGNORE_UI = `${SKIP},${EDITOR},button,.latex-copy-editor,.latex-copy-toast`;
+  const IGNORE_UI = `${SKIP},${EDITOR},button,.texpeel-editor,.texpeel-toast`;
   const JSON_SCRIPT = 'script[type="application/json"],script[type="application/ld+json"]';
   const INTERACTIVE = `${EDITOR},button,a[href],label,summary,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="option"],[role="checkbox"],[role="switch"],[role="radio"]`;
   let pendingCopy = null;
@@ -1062,7 +1062,7 @@
       output: visual.querySelector(".katex-mathml") ? "htmlAndMathml" : "html",
       aliases: ["base", "strut", "sizing"].filter(name => namespaced && !visual.querySelector(`.${name}`)),
       fleqn: root.classList.contains("fleqn"), leqno: root.classList.contains("leqno"),
-      classes: [...root.classList].filter(name => !/^(katex(?:-display)?|fleqn|leqno|latex-copy-.*|mathjax_ignore|tex2jax_ignore)$/.test(name))
+      classes: [...root.classList].filter(name => !/^(katex(?:-display)?|fleqn|leqno|texpeel-.*|mathjax_ignore|tex2jax_ignore)$/.test(name))
     };
   }
 
@@ -1071,7 +1071,7 @@
     toast?.remove();
     const host = document.createElement("span");
     toast = host;
-    host.className = "latex-copy-toast";
+    host.className = "texpeel-toast";
     host.setAttribute("role", "status");
     host.setAttribute("aria-live", "polite");
     host.setAttribute("data-theme", darkTheme(node) ? "dark" : "light");
@@ -1088,9 +1088,9 @@
 
   function setHover(node) {
     if (node === hovered) return;
-    hovered?.classList.remove("latex-copy-hover");
+    hovered?.classList.remove("texpeel-hover");
     hovered = node;
-    hovered?.classList.add("latex-copy-hover");
+    hovered?.classList.add("texpeel-hover");
   }
 
   window.addEventListener("pointerover", event => {
@@ -1109,15 +1109,15 @@
   function clearFallbackData(target) {
     if (!target?.dataset) return;
     for (const key of ["Request", "Display", "Fleqn", "Leqno", "Output", "Status", "Error", "Tex"]) {
-      delete target.dataset[`latexCopy${key}`];
+      delete target.dataset[`texpeel${key}`];
     }
   }
 
   function cancelFallbackRender(node) {
     for (const target of [node, node?.querySelector?.(KATEX)]) {
-      if (target?.dataset?.latexCopyRequest !== undefined) {
+      if (target?.dataset?.texpeelRequest !== undefined) {
         clearFallbackData(target);
-        target.dispatchEvent?.(new Event("latex-copy-rendered"));
+        target.dispatchEvent?.(new Event("texpeel-rendered"));
       }
     }
   }
@@ -1125,27 +1125,27 @@
   function fallbackRender(target) {
     return new Promise((resolve, reject) => {
       const request = String(++requestId);
-      target.dataset.latexCopyRequest = request;
+      target.dataset.texpeelRequest = request;
       const timer = setTimeout(() => {
-        target.removeEventListener("latex-copy-rendered", done);
-        if (target.dataset.latexCopyRequest === request) clearFallbackData(target);
+        target.removeEventListener("texpeel-rendered", done);
+        if (target.dataset.texpeelRequest === request) clearFallbackData(target);
         reject(new Error("Rendering timed out. Please try again."));
       }, 10000);
       function done() {
         clearTimeout(timer);
-        target.removeEventListener("latex-copy-rendered", done);
-        if (target.dataset.latexCopyRequest !== request) {
+        target.removeEventListener("texpeel-rendered", done);
+        if (target.dataset.texpeelRequest !== request) {
           reject(new Error("Rendering was cancelled."));
           return;
         }
-        const ok = target.dataset.latexCopyStatus === "ok";
-        const err = target.dataset.latexCopyError || "Could not render this formula.";
+        const ok = target.dataset.texpeelStatus === "ok";
+        const err = target.dataset.texpeelError || "Could not render this formula.";
         clearFallbackData(target);
         if (ok) resolve();
         else reject(new Error(err));
       }
-      target.addEventListener("latex-copy-rendered", done);
-      target.dispatchEvent(new Event("latex-copy-render", { bubbles: true, composed: true }));
+      target.addEventListener("texpeel-rendered", done);
+      target.dispatchEvent(new Event("texpeel-render", { bubbles: true, composed: true }));
     });
   }
 
@@ -1183,11 +1183,11 @@
             fleqn: style.fleqn, leqno: style.leqno
           });
         } else {
-          katexTarget.dataset.latexCopyTex = source.tex;
-          katexTarget.dataset.latexCopyDisplay = String(source.display);
-          katexTarget.dataset.latexCopyFleqn = String(style.fleqn);
-          katexTarget.dataset.latexCopyLeqno = String(style.leqno);
-          katexTarget.dataset.latexCopyOutput = style.output;
+          katexTarget.dataset.texpeelTex = source.tex;
+          katexTarget.dataset.texpeelDisplay = String(source.display);
+          katexTarget.dataset.texpeelFleqn = String(style.fleqn);
+          katexTarget.dataset.texpeelLeqno = String(style.leqno);
+          katexTarget.dataset.texpeelOutput = style.output;
           await fallbackRender(katexTarget);
         }
         if (isStale()) return;
@@ -1262,7 +1262,7 @@
 
   function tetherEditor(host, anchor, lost, measure) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.classList.add("latex-copy-connector");
+    svg.classList.add("texpeel-connector");
     svg.setAttribute("aria-hidden", "true");
     const line = document.createElementNS(svg.namespaceURI, "line");
     const dot = document.createElementNS(svg.namespaceURI, "circle");
@@ -1283,7 +1283,7 @@
     const rootStyle = getComputedStyle(document.documentElement);
     const bodyStyle = document.body && getComputedStyle(document.body);
     let native = !anchor.matches(MJX2) &&
-      anchor.getRootNode() === document && CSS.supports("anchor-name", "--latex-copy") && CSS.supports("top", "anchor(top)");
+      anchor.getRootNode() === document && CSS.supports("anchor-name", "--texpeel") && CSS.supports("top", "anchor(top)");
     for (let node = anchor.parentElement || anchor.getRootNode().host; node; node = node.parentElement || node.getRootNode().host) {
       const style = getComputedStyle(node);
       // Root overflow, and body overflow propagated to the viewport, do not
@@ -1315,7 +1315,7 @@
     };
     let previousName = anchor.style.getPropertyValue("anchor-name");
     let previousPriority = anchor.style.getPropertyPriority("anchor-name");
-    const name = `--latex-copy-${++requestId}`;
+    const name = `--texpeel-${++requestId}`;
     const restoreAnchorStyle = target => {
       if (native && target.style.getPropertyValue("anchor-name").includes(name)) {
         if (previousName) target.style.setProperty("anchor-name", previousName, previousPriority);
@@ -1717,7 +1717,7 @@
     let previousFocus = document.activeElement;
     while (previousFocus?.shadowRoot?.activeElement) previousFocus = previousFocus.shadowRoot.activeElement;
     const host = document.createElement("span");
-    host.className = "latex-copy-editor mathjax_ignore tex2jax_ignore";
+    host.className = "texpeel-editor mathjax_ignore tex2jax_ignore";
     host.setAttribute("role", "dialog");
     host.setAttribute("aria-label", "Edit formula");
     host.setAttribute("aria-modal", "false");
@@ -1800,7 +1800,7 @@
     error.hidden = true;
     panel.append(header, input, footer, error);
     shadow.append(panel);
-    original.classList.add("latex-copy-editing");
+    original.classList.add("texpeel-editing");
     document.documentElement.append(host);
     let inputWidth = 0;
     const fitInput = () => {
@@ -1833,8 +1833,8 @@
       const backup = captureFormula(original);
       const adoptTarget = nextTarget => {
         if (!nextTarget || nextTarget === original) return;
-        original.classList.remove("latex-copy-editing");
-        nextTarget.classList.add("latex-copy-editing");
+        original.classList.remove("texpeel-editing");
+        nextTarget.classList.add("texpeel-editing");
         openEditors.delete(original);
         openEditors.set(nextTarget, editor);
         editor.original = nextTarget;
@@ -1918,7 +1918,7 @@
       cancelFallback();
       tether?.disconnect();
       host.remove();
-      original.classList.remove("latex-copy-editing");
+      original.classList.remove("texpeel-editing");
       openEditors.delete(original);
       editors.delete(host);
       stackEditors();
@@ -1957,7 +1957,7 @@
           if (restoredNode) {
             editedSources.delete(restoredNode);
             editHolds.get(restoredNode)?.disconnect();
-            restoredNode.classList.remove("latex-copy-editing");
+            restoredNode.classList.remove("texpeel-editing");
           }
         });
       }
@@ -2476,7 +2476,7 @@
 
   // Optional hook for the local Node fixtures. It is inert unless a test page
   // installs the callback before this script runs.
-  if (typeof globalThis.__latexCopyTestHook === "function") {
-    globalThis.__latexCopyTestHook({ markdownMath, pageSignature, sourceSignature, normalize, delimit, chooseOwnerSource, katexApi, katexMarkupSafe, mathJaxApi, mathJaxNodeSafe, rememberMathJax2, queueMathJax2Text, renderEdited, holdEdited, editHolds, frameworkReset, elementClipsOverflow, hasInlineSource, needsPageSources, scriptMarkdown, darkTheme, containsMath, serialize });
+  if (typeof globalThis.__texpeelTestHook === "function") {
+    globalThis.__texpeelTestHook({ markdownMath, pageSignature, sourceSignature, normalize, delimit, chooseOwnerSource, katexApi, katexMarkupSafe, mathJaxApi, mathJaxNodeSafe, rememberMathJax2, queueMathJax2Text, renderEdited, holdEdited, editHolds, frameworkReset, elementClipsOverflow, hasInlineSource, needsPageSources, scriptMarkdown, darkTheme, containsMath, serialize });
   }
 })();

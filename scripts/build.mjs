@@ -8,11 +8,11 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"))
 const version = pkg.version;
 
 const distRoot = path.join(root, "dist");
-const stageDir = path.join(distRoot, "latex-copy");
+const stageDir = path.join(distRoot, "texpeel");
 const chromeStage = path.join(distRoot, ".stage-chrome");
 const firefoxStage = path.join(distRoot, ".stage-firefox");
 
-for (const dir of [stageDir, chromeStage, firefoxStage]) {
+for (const dir of [stageDir, chromeStage, firefoxStage, path.join(distRoot, "latex-copy")]) {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 fs.mkdirSync(stageDir, { recursive: true });
@@ -72,8 +72,8 @@ function stageStoreManifest(targetDir, transform) {
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 }
 
-const zipPath = path.join(distRoot, `chrome-latex-copy-v${version}.zip`);
-const xpiPath = path.join(distRoot, `firefox-latex-copy-v${version}.xpi`);
+const zipPath = path.join(distRoot, `chrome-texpeel-v${version}.zip`);
+const xpiPath = path.join(distRoot, `firefox-texpeel-v${version}.xpi`);
 
 try {
   stageStoreManifest(chromeStage, m => { delete m.browser_specific_settings; });

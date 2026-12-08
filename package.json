@@ -1,12 +1,12 @@
 {
-  "name": "latex-copy",
-  "version": "1.1.0",
-  "description": "Browser extension that copies rendered formulas as LaTeX and re-renders them in place.",
+  "name": "texpeel",
+  "version": "1.1.1",
+  "description": "Copy LaTeX from web formulas, keep math intact when selecting text, and edit in place.",
   "private": true,
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Nopthon/web-latex-copy.git"
+    "url": "git+https://github.com/Nopthon/TeXpeel.git"
   },
   "engines": {
     "node": ">=18"

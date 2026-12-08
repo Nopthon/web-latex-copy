@@ -41,7 +41,7 @@ function loadTextApi() {
     setTimeout,
     clearTimeout,
     console,
-    __latexCopyTestHook(value) { api = value; }
+    __texpeelTestHook(value) { api = value; }
   };
   vm.runInNewContext(source, sandbox, { filename: "content.js" });
   assert.ok(api, "content.js did not expose its text fixtures");

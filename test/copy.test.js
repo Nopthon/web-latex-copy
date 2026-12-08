@@ -116,7 +116,7 @@ const sandbox = {
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 let hook;
-sandbox.__latexCopyTestHook = value => { hook = value; };
+sandbox.__texpeelTestHook = value => { hook = value; };
 vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "content.js"), "utf8"), sandbox, { filename: "content.js" });
 
 function rangeOf(root, start = null, end = null) {

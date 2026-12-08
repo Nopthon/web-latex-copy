@@ -42,8 +42,8 @@ test("all referenced icons, scripts, stylesheets and web_accessible_resources ex
   }
 });
 
-test("dist/latex-copy files match root source files byte-for-byte", () => {
-  const distDir = path.join(root, "dist", "latex-copy");
+test("dist/texpeel files match root source files byte-for-byte", () => {
+  const distDir = path.join(root, "dist", "texpeel");
   if (!fs.existsSync(distDir)) return;
   const files = [
     "manifest.json",
@@ -63,6 +63,6 @@ test("dist/latex-copy files match root source files byte-for-byte", () => {
     const distPath = path.join(distDir, rel);
     assert.ok(fs.existsSync(distPath), `Missing dist file: ${rel}`);
     const distBuf = fs.readFileSync(distPath);
-    assert.ok(srcBuf.equals(distBuf), `File drift in dist/latex-copy/${rel}`);
+    assert.ok(srcBuf.equals(distBuf), `File drift in dist/texpeel/${rel}`);
   }
 });
