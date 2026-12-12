@@ -29,6 +29,7 @@ function loadClickPage() {
       classList: new ClassList(classes),
       parentElement: null,
       parentNode: null,
+      previousElementSibling: null,
       childNodes: [],
       children: [],
       isConnected: true,
@@ -53,7 +54,14 @@ function loadClickPage() {
         for (let node = this; node; node = node.parentElement) if (node.matches?.(selector)) return node;
         return null;
       },
-      querySelector() { return null; },
+      querySelector(selector) {
+        for (const child of this.children) {
+          if (child.matches?.(selector)) return child;
+          const nested = child.querySelector?.(selector);
+          if (nested) return nested;
+        }
+        return null;
+      },
       getRootNode() { return { host: null }; },
       getBoundingClientRect() { return { left: 10, top: 20, width: 30, height: 16, right: 40, bottom: 36 }; },
       attachShadow() { return { adoptedStyleSheets: [], append() {} }; },
@@ -64,6 +72,7 @@ function loadClickPage() {
   function adopt(parent, child) {
     child.parentElement = parent;
     child.parentNode = parent;
+    child.previousElementSibling = parent.children.at(-1) ?? null;
     parent.childNodes.push(child);
     parent.children.push(child);
   }
@@ -195,4 +204,96 @@ test("contextmenu keeps an active selection that covers the formula", () => {
   page.fire("contextmenu", menu);
   assert.notEqual(menu.defaultPrevented, true);
   assert.equal(cleared, false);
+});
+
+test("clicking and Alt+clicking Wikipedia Parsoid MathML copies LaTeX, chem, and sibling data-mw", async () => {
+  const page = loadClickPage();
+  const inline = page.make("math", {
+    "data-mw": JSON.stringify({ name: "math", attrs: {}, body: { extsrc: "f(x) = e^{-x^2}" } })
+  }, ["mwe-math-element", "mwe-math-element-inline"]);
+  const block = page.make("math", {
+    display: "block",
+    "data-mw": JSON.stringify({ name: "math", attrs: { display: "block" }, body: { extsrc: "\\int_{-\\infty}^\\infty e^{-x^2}\\,dx = \\sqrt{\\pi}" } })
+  }, ["mwe-math-element", "mwe-math-element-block"]);
+  const chemPlain = page.make("math", {
+    "data-mw": JSON.stringify({ name: "chem", attrs: {}, body: { extsrc: "H2O" } })
+  }, ["mwe-math-element", "mwe-math-element-inline"]);
+  const chemWrapped = page.make("math", {
+    "data-mw": JSON.stringify({ name: "chem", attrs: {}, body: { extsrc: "\\ce{CO2}" } })
+  }, ["mwe-math-element", "mwe-math-element-inline"]);
+
+  const wrapper = page.make("div");
+  const siblingMeta = page.make("span", {
+    about: "#mwt1366",
+    "data-mw": JSON.stringify({ name: "math", attrs: { qid: "Q35875" }, body: { extsrc: "{\\displaystyle E = mc^2}" } })
+  });
+  const sharedMath = page.make("math", { about: "#mwt1366" }, ["mwe-math-element", "mwe-math-element-inline"]);
+  page.adopt(wrapper, siblingMeta);
+  page.adopt(wrapper, sharedMath);
+
+  for (const node of [inline, block, chemPlain, chemWrapped, wrapper]) page.adopt(page.body, node);
+
+  for (const [node, altKey] of [[inline, false], [inline, true], [block, true], [chemPlain, false], [chemWrapped, false], [sharedMath, false]]) {
+    page.fire("pointerdown", clickEvent(node));
+    page.fire("click", { ...clickEvent(node), altKey });
+  }
+  await Promise.resolve();
+  assert.deepEqual(page.copied, [
+    "f(x) = e^{-x^2}",
+    "$f(x) = e^{-x^2}$",
+    "$$\n\\int_{-\\infty}^\\infty e^{-x^2}\\,dx = \\sqrt{\\pi}\n$$",
+    "\\ce{H2O}",
+    "\\ce{CO2}",
+    "E = mc^2"
+  ]);
+});
+
+test("clicking Wikipedia client-side MathJax mjx-container resolves sibling a11y MathML source", async () => {
+  const page = loadClickPage();
+
+  const blockA11y = page.make("span", {}, ["mwe-math-mathml-a11y"]);
+  const blockMath = page.make("math", {
+    display: "block",
+    "data-mw": JSON.stringify({ name: "math", attrs: { display: "block" }, body: { extsrc: "\\int_{-\\infty}^\\infty e^{-x^2}\\,dx" } })
+  }, ["mwe-math-element", "mwe-math-element-block", "mathjax_ignore"]);
+  page.adopt(blockA11y, blockMath);
+  const blockMjx = page.make("mjx-container", { jax: "SVG", display: "true" }, ["MathJax"]);
+  page.adopt(page.body, blockA11y);
+  page.adopt(page.body, blockMjx);
+
+  const inlineA11y = page.make("span", {}, ["mwe-math-mathml-a11y"]);
+  const inlineMath = page.make("math", {
+    "data-mw": JSON.stringify({ name: "math", attrs: {}, body: { extsrc: "e^{-x^2}" } })
+  }, ["mwe-math-element", "mwe-math-element-inline", "mathjax_ignore"]);
+  page.adopt(inlineA11y, inlineMath);
+  const inlineMjx = page.make("mjx-container", { jax: "SVG" }, ["MathJax"]);
+  page.adopt(page.body, inlineA11y);
+  page.adopt(page.body, inlineMjx);
+
+  const sharedWrapper = page.make("div");
+  const sharedMeta = page.make("span", {
+    about: "#mwt99",
+    "data-mw": JSON.stringify({ name: "math", attrs: { qid: "Q35875" }, body: { extsrc: "{\\displaystyle E = mc^2}" } })
+  });
+  const sharedA11y = page.make("span", {}, ["mwe-math-mathml-a11y"]);
+  const sharedMath = page.make("math", { about: "#mwt99" }, ["mwe-math-element", "mwe-math-element-inline", "mathjax_ignore"]);
+  page.adopt(sharedA11y, sharedMath);
+  const sharedMjx = page.make("mjx-container", { jax: "SVG" }, ["MathJax"]);
+  page.adopt(sharedWrapper, sharedMeta);
+  page.adopt(sharedWrapper, sharedA11y);
+  page.adopt(sharedWrapper, sharedMjx);
+  page.adopt(page.body, sharedWrapper);
+
+  for (const [node, altKey] of [[blockMjx, false], [blockMjx, true], [inlineMjx, false], [inlineMjx, true], [sharedMjx, false]]) {
+    page.fire("pointerdown", clickEvent(node));
+    page.fire("click", { ...clickEvent(node), altKey });
+  }
+  await Promise.resolve();
+  assert.deepEqual(page.copied, [
+    "\\int_{-\\infty}^\\infty e^{-x^2}\\,dx",
+    "$$\n\\int_{-\\infty}^\\infty e^{-x^2}\\,dx\n$$",
+    "e^{-x^2}",
+    "$e^{-x^2}$",
+    "E = mc^2"
+  ]);
 });

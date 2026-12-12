@@ -34,9 +34,30 @@
       }
       if (typeof self.katex?.render !== "function") throw new Error("The bundled KaTeX failed to load.");
       // Match the original KaTeX HTML and reuse the document's CSS and fonts.
+      const output = target.dataset.texpeelOutput;
+      let macros;
+      if (target.dataset.texpeelMacros) {
+        try {
+          const parsed = JSON.parse(target.dataset.texpeelMacros);
+          if (parsed && typeof parsed === "object") {
+            const clean = Object.create(null);
+            let count = 0;
+            for (const [k, v] of Object.entries(parsed)) {
+              if (k.startsWith("\\") && k.length <= 64 && typeof v === "string" && v.length <= 2000) {
+                clean[k] = v;
+                if (++count >= 200) break;
+              }
+            }
+            if (count) macros = clean;
+          }
+        } catch { /* Ignore invalid serialized macros. */ }
+      }
       self.katex.render(tex, target, {
-        displayMode, output: target.dataset.texpeelOutput === "html" ? "html" : "htmlAndMathml", throwOnError: true, trust: false,
-        fleqn: target.dataset.texpeelFleqn === "true", leqno: target.dataset.texpeelLeqno === "true"
+        displayMode,
+        output: output === "html" || output === "mathml" ? output : "htmlAndMathml",
+        throwOnError: true, strict: "ignore", trust: false,
+        fleqn: target.dataset.texpeelFleqn === "true", leqno: target.dataset.texpeelLeqno === "true",
+        ...(macros ? { macros } : {})
       });
       target.dataset.texpeelStatus = "ok";
     } catch (cause) {

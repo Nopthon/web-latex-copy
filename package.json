@@ -1,6 +1,6 @@
 {
   "name": "texpeel",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "description": "Copy LaTeX from web formulas, keep math intact when selecting text, and edit in place.",
   "private": true,
   "license": "MIT",

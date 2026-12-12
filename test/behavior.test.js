@@ -119,6 +119,7 @@ function loadMathJax2Page() {
   const windowListeners = new Map();
   const documentListeners = new Map();
   const observers = [];
+  const rafs = [];
   const copied = [];
 
   class ClassList {
@@ -461,7 +462,7 @@ function loadMathJax2Page() {
     innerHeight: 600,
     scrollX: 0,
     scrollY: 0,
-    requestAnimationFrame() { return 0; },
+    requestAnimationFrame(fn) { rafs.push(fn); return rafs.length; },
     cancelAnimationFrame() {},
     setTimeout,
     clearTimeout,
@@ -519,6 +520,8 @@ function loadMathJax2Page() {
     body,
     documentElement,
     observers,
+    rafs,
+    flushRaf() { while (rafs.length) rafs.shift()(); },
     copied,
     makeElement,
     mountMathJax2Formula,
@@ -854,4 +857,380 @@ test("editor omits Render/Restore on non-renderable engines and exposes Copy", a
   buttons[0].dispatchEvent({ type: "click" });
   await Promise.resolve();
   assert.deepEqual(page.copied, ["x+y"]);
+});
+
+test("editor opens Wikipedia Parsoid block math as live MathML with Copy and Restore", async () => {
+  const page = loadMathJax2Page();
+  const formula = page.makeElement("math", {
+    display: "block",
+    "data-mw": JSON.stringify({ name: "math", attrs: { display: "block" }, body: { extsrc: "I = \\sqrt{\\pi}" } })
+  }, ["mwe-math-element", "mwe-math-element-block"]);
+  page.body.append(formula);
+  page.fire("contextmenu", {
+    button: 0, detail: 1, pointerId: 1, pointerType: "mouse", clientX: 1, clientY: 1,
+    ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+    composedPath: () => [formula], preventDefault() {}, stopImmediatePropagation() {}
+  });
+  const editorHost = page.documentElement.children.find(c => c.classList.contains("texpeel-editor"));
+  assert.ok(editorHost);
+  assert.equal(editorHost.dataset.display, "true");
+  assert.equal(editorHost.shadowRoot.querySelector(".title").textContent, "MathML");
+  assert.equal(editorHost.shadowRoot.querySelector(".badge").textContent, "Block formula");
+  assert.equal(editorHost.shadowRoot.querySelector("textarea").value, "I = \\sqrt{\\pi}");
+  const buttons = editorHost.shadowRoot.querySelector("footer").querySelectorAll("button");
+  assert.deepEqual(buttons.map(b => b.textContent), ["Copy", "Restore"]);
+  buttons[0].dispatchEvent({ type: "click" });
+  await Promise.resolve();
+  assert.deepEqual(page.copied, ["I = \\sqrt{\\pi}"]);
+});
+
+test("Wikipedia client-side MathJax renders KaTeX MathML via mathml2svgPromise and Restores", async () => {
+  const probeInputs = [];
+  const mathmlCalls = [];
+  const makeMathNode = tex => ({
+    nodeType: 1,
+    localName: "math",
+    outerHTML: `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>${tex}</mi></math>`,
+    childNodes: [{ nodeType: 1, localName: "mi", textContent: tex, cloneNode() { return { ...this }; } }],
+    querySelector: () => null
+  });
+  const api = loadApi({
+    katex: {
+      render() {},
+      renderToString(tex, opts) {
+        if (opts?.output === "mathml") return makeMathNode(tex).outerHTML;
+        return '<span class="katex">1</span>';
+      }
+    },
+    MathJax: {
+      mathml2svgPromise(mml, opts) {
+        if (opts?.display === false && mml.includes("<mn>1</mn>")) {
+          probeInputs.push(mml);
+          return Promise.resolve({
+            localName: "mjx-container",
+            outerHTML: "<mjx-container><svg></svg></mjx-container>",
+            querySelector: sel => (sel.includes("svg") ? { localName: "svg" } : null)
+          });
+        }
+        mathmlCalls.push({ mml, opts });
+        return Promise.resolve({
+          localName: "mjx-container",
+          style: {},
+          attributes: [
+            { name: "jax", value: "SVG" },
+            { name: "class", value: "MathJax" },
+            { name: "display", value: "true" }
+          ],
+          childNodes: [{ nodeType: 1, localName: "svg", id: "edited-svg" }],
+          querySelector: sel => (sel.includes("svg") ? { localName: "svg" } : null)
+        });
+      }
+    }
+  }, {
+    DOMParser: class {
+      parseFromString(html) {
+        const match = html.match(/<mi>(.*?)<\/mi>/);
+        const node = match ? makeMathNode(match[1]) : null;
+        return { body: { textContent: "", querySelector: sel => (sel === "math" ? node : null) } };
+      }
+    }
+  });
+
+  const pinned = await api.mathJaxApi("mathml2svgPromise");
+  assert.ok(pinned);
+  assert.equal(probeInputs.length, 1);
+
+  const classes = new Set(["MathJax", "texpeel-editing"]);
+  const attrs = { jax: "SVG", display: "true", class: "MathJax texpeel-editing" };
+  let children = [{ nodeType: 1, localName: "svg", id: "orig-svg" }];
+  const mjxTarget = {
+    nodeType: 1,
+    localName: "mjx-container",
+    style: {},
+    classList: {
+      contains: c => classes.has(c),
+      [Symbol.iterator]: () => classes[Symbol.iterator]()
+    },
+    matches: sel => sel.split(",").some(s => s.trim() === "mjx-container"),
+    querySelector: () => null,
+    getAttribute: name => (name in attrs ? attrs[name] : null),
+    setAttribute(name, val) {
+      attrs[name] = String(val);
+      if (name === "class") {
+        classes.clear();
+        for (const c of String(val).split(/\s+/).filter(Boolean)) classes.add(c);
+      }
+    },
+    replaceChildren(...next) { children = next; }
+  };
+
+  await api.renderEdited(mjxTarget, { tex: "x+a", display: true }, "mathjax-svg", { visualSize: "1em" });
+  assert.equal(mathmlCalls.length, 1);
+  assert.equal(mathmlCalls[0].mml.includes("<mi>x+a</mi>"), true);
+  assert.equal(classes.has("texpeel-editing"), true);
+  assert.equal(children[0].id, "edited-svg");
+});
+
+test("visualRect measures tall KaTeX bases, tight MathJax SVG, and MathML content", () => {
+  const api = loadApi();
+  const makeBox = (rect, localName = "span", classes = [], children = []) => ({
+    nodeType: 1,
+    localName,
+    children,
+    classList: { contains: c => classes.includes(c) },
+    matches: sel => sel.split(",").some(s => {
+      s = s.trim();
+      return s.startsWith(".") ? classes.includes(s.slice(1)) : localName === s;
+    }),
+    querySelector(sel) {
+      for (const c of this.children) {
+        if (c.matches?.(sel)) return c;
+        const hit = c.querySelector?.(sel);
+        if (hit) return hit;
+      }
+      return null;
+    },
+    getBoundingClientRect: () => rect
+  });
+
+  // 1. KaTeX inline formula taller than line box
+  const b1 = makeBox({ left: 10, top: 80, right: 60, bottom: 130, width: 50, height: 50 }, "span", ["base"]);
+  const b2 = makeBox({ left: 60, top: 90, right: 110, bottom: 120, width: 50, height: 30 }, "span", ["katex-base"]);
+  const kHtml = makeBox({ left: 10, top: 95, right: 110, bottom: 121, width: 100, height: 26 }, "span", ["katex-html"], [b1, b2]);
+  const katexNode = makeBox({ left: 10, top: 95, right: 110, bottom: 121, width: 100, height: 26 }, "span", ["katex"], [kHtml]);
+  assert.deepEqual({ ...api.visualRect(katexNode) }, { left: 10, top: 80, right: 110, bottom: 130, width: 100, height: 50 });
+
+  // 2. Full-width block MathJax container with tight SVG inside
+  const mjxSvg = makeBox({ left: 40, top: 200, right: 220, bottom: 260, width: 180, height: 60 }, "svg");
+  const mjxBlock = makeBox({ left: 20, top: 195, right: 920, bottom: 265, width: 900, height: 70 }, "mjx-container", ["MathJax"], [mjxSvg]);
+  assert.deepEqual({ ...api.visualRect(mjxBlock) }, { left: 40, top: 200, right: 220, bottom: 260, width: 180, height: 60 });
+
+  // 3. Native MathML ignoring <annotation>
+  const mrow = makeBox({ left: 30, top: 300, right: 140, bottom: 350, width: 110, height: 50 }, "mrow");
+  const ann = makeBox({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }, "annotation");
+  const sem = makeBox({ left: 30, top: 300, right: 140, bottom: 350, width: 110, height: 50 }, "semantics", [], [mrow, ann]);
+  const mathNode = makeBox({ left: 0, top: 310, right: 800, bottom: 340, width: 800, height: 30 }, "math", [], [sem]);
+  assert.deepEqual({ ...api.visualRect(mathNode) }, { left: 30, top: 300, right: 140, bottom: 350, width: 110, height: 50 });
+});
+
+test("runtime katex hook captures sanitized macros, passes fresh clones during renderEdited, and pins katexApi", async () => {
+  const win = { addEventListener() {} };
+  const api = loadApi({}, {
+    window: win,
+    getComputedStyle: () => ({ fontSize: "16px", backgroundColor: "rgb(255,255,255)", color: "rgb(0,0,0)", colorScheme: "light" })
+  });
+  const renderCalls = [];
+  const makeKatexSpan = () => {
+    const html = { nodeType: 1, localName: "span", matches: () => false, querySelector: () => null };
+    return {
+      nodeType: 1,
+      localName: "span",
+      classList: new Set(["katex"]),
+      attributes: [],
+      childNodes: [html],
+      matches: sel => sel.split(",").some(s => s.trim() === ".katex"),
+      querySelector: () => null
+    };
+  };
+  win.katex = {
+    render(tex, target, opts) {
+      renderCalls.push({ tex, macrosSnapshot: opts?.macros ? { ...opts.macros } : null, opts });
+      if (opts?.macros && tex.includes("edited")) opts.macros["\\leak"] = "must-not-leak";
+    },
+    renderToString(tex, opts) {
+      return '<span class="katex">1</span>';
+    }
+  };
+  const classes = new Set(["katex"]);
+  const host = {
+    nodeType: 1,
+    localName: "span",
+    parentElement: null,
+    classList: {
+      add: (...xs) => xs.forEach(x => classes.add(x)),
+      remove: (...xs) => xs.forEach(x => classes.delete(x)),
+      contains: x => classes.has(x),
+      [Symbol.iterator]: () => classes[Symbol.iterator]()
+    },
+    attributes: [],
+    childNodes: [],
+    firstElementChild: null,
+    style: {},
+    matches: sel => sel.split(",").some(s => s.trim() === ".katex"),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    hasAttribute: () => false,
+    getAttribute: () => null,
+    replaceChildren(...nodes) { this.childNodes = nodes; this.firstElementChild = nodes[0] || null; }
+  };
+
+  // Site renders formula on host with valid macro, invalid non-backslash key, and function-valued entry.
+  win.katex.render("\\f{x}", host, {
+    macros: { "\\f": "#1f(#2)", badKey: "ignore", "\\fn": () => "ignore" }
+  });
+  assert.deepEqual({ ...api.macrosFor(host) }, { "\\f": "#1f(#2)" });
+
+  host.firstElementChild = makeKatexSpan();
+  await api.renderEdited(host, { tex: "edited-1 \\f{y}", display: false }, "katex", {
+    output: "html", fleqn: false, leqno: false, visualSize: "1em", fontSize: "1em", mathSize: "1em", classes: [], aliases: []
+  });
+  host.firstElementChild = makeKatexSpan();
+  await api.renderEdited(host, { tex: "edited-2 \\f{z}", display: false }, "katex", {
+    output: "html", fleqn: false, leqno: false, visualSize: "1em", fontSize: "1em", mathSize: "1em", classes: [], aliases: []
+  });
+
+  assert.equal(renderCalls.length, 3);
+  assert.deepEqual(renderCalls[1].macrosSnapshot, { "\\f": "#1f(#2)" });
+  assert.deepEqual(renderCalls[2].macrosSnapshot, { "\\f": "#1f(#2)" });
+  assert.notEqual(renderCalls[1].opts.macros, renderCalls[2].opts.macros);
+  assert.deepEqual({ ...api.macrosFor(host) }, { "\\f": "#1f(#2)" });
+
+  // Pinning stays intact even if window.katex is reassigned.
+  let secondaryCalled = false;
+  win.katex = {
+    render() { secondaryCalled = true; },
+    renderToString() { return '<span class="katex">2</span>'; }
+  };
+  host.firstElementChild = makeKatexSpan();
+  await api.renderEdited(host, { tex: "1", display: false }, "katex", {
+    output: "html", fleqn: false, leqno: false, visualSize: "1em", fontSize: "1em", mathSize: "1em", classes: [], aliases: []
+  });
+  assert.equal(secondaryCalled, false);
+});
+
+test("formatRenderError appends inline \\def hint for undefined control sequences only", () => {
+  const api = loadApi();
+  const macroErr = api.formatRenderError(new Error("KaTeX parse error: Undefined control sequence: \\f at position 0"));
+  assert.equal(macroErr.includes("\\def\\f{...}"), true);
+  const syntaxErr = api.formatRenderError(new Error("KaTeX parse error: Expected '}', got 'EOF'"));
+  assert.equal(syntaxErr, "KaTeX parse error: Expected '}', got 'EOF'");
+});
+
+test("hitVisualBox rejects blank block margins while allowing tight visual hits and synthetic coords", () => {
+  const api = loadApi();
+  const makeBox = (rect, localName = "mjx-container", children = []) => ({
+    nodeType: 1,
+    localName,
+    children,
+    classList: { contains: () => false },
+    matches: sel => sel.split(",").some(s => s.trim() === localName),
+    querySelector: sel => children.find(c => c.matches?.(sel)) || null,
+    getBoundingClientRect: () => rect
+  });
+  const svg = makeBox({ left: 100, top: 200, right: 260, bottom: 250, width: 160, height: 50 }, "svg");
+  const block = makeBox({ left: 80, top: 195, right: 880, bottom: 255, width: 800, height: 60 }, "mjx-container", [svg]);
+
+  assert.equal(api.hitVisualBox(block, { clientX: 180, clientY: 225 }), true);
+  assert.equal(api.hitVisualBox(block, { clientX: 267, clientY: 225 }), true);
+  assert.equal(api.hitVisualBox(block, { clientX: 450, clientY: 225 }), false);
+  assert.equal(api.hitVisualBox(block, { clientX: 1, clientY: 1 }), true);
+
+  const inline = makeBox({ left: 100, top: 300, right: 140, bottom: 320, width: 40, height: 20 }, "mjx-container", [
+    makeBox({ left: 102, top: 301, right: 138, bottom: 319, width: 36, height: 18 }, "svg")
+  ]);
+  assert.equal(api.hitVisualBox(inline, { clientX: 145, clientY: 310 }), true);
+});
+
+test("KaTeX calls pass strict ignore to avoid unicode math warnings", async () => {
+  const win = { addEventListener() {} };
+  const api = loadApi({}, {
+    window: win,
+    getComputedStyle: () => ({ fontSize: "16px", backgroundColor: "rgb(255,255,255)", color: "rgb(0,0,0)", colorScheme: "light" })
+  });
+  const strictValues = [];
+  const katexSpan = { nodeType: 1, localName: "span", matches: () => false, querySelector: () => null };
+  win.katex = {
+    render(_tex, _el, opts) { strictValues.push(["render", opts?.strict]); },
+    renderToString(_tex, opts) { strictValues.push(["renderToString", opts?.strict]); return '<span class="katex">1</span>'; }
+  };
+  const classes = new Set(["katex"]);
+  const host = {
+    nodeType: 1,
+    localName: "span",
+    parentElement: null,
+    classList: { add: x => classes.add(x), remove: x => classes.delete(x), contains: x => classes.has(x), [Symbol.iterator]: () => classes[Symbol.iterator]() },
+    attributes: [],
+    childNodes: [],
+    firstElementChild: { nodeType: 1, localName: "span", classList: new Set(["katex"]), attributes: [], childNodes: [katexSpan], matches: sel => sel.includes(".katex"), querySelector: () => null },
+    style: {},
+    matches: sel => sel.includes(".katex"),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    hasAttribute: () => false,
+    getAttribute: () => null,
+    replaceChildren() {}
+  };
+  await api.renderEdited(host, { tex: "x、y", display: false }, "katex", {
+    output: "html", fleqn: false, leqno: false, visualSize: "1em", fontSize: "1em", mathSize: "1em", classes: [], aliases: []
+  });
+  assert.deepEqual(strictValues, [["renderToString", "ignore"], ["render", "ignore"]]);
+});
+
+test("mathjax 2 Render freezes editor tether during DOM teardown and closes without bouncing", async () => {
+  const page = loadMathJax2Page();
+  const f1 = page.mountMathJax2Formula("MathJax-Element-1", "a");
+  const origText = f1.jax.Text.bind(f1.jax);
+  let mode = "pause";
+  let releaseTeardown;
+  f1.jax.Text = newTex => {
+    if (mode === "pause") {
+      f1.outer.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 });
+      f1.outer.remove();
+      return new Promise(resolve => {
+        releaseTeardown = () => resolve(origText(newTex));
+      });
+    }
+    return origText(newTex).then(() => {
+      const badNode = f1.script.previousElementSibling;
+      const errEl = page.makeElement("span", {}, ["MathJax_Error"]);
+      errEl.textContent = "Syntax failure";
+      badNode.append(errEl);
+    });
+  };
+
+  page.fire("contextmenu", {
+    button: 0, detail: 1, pointerId: 1, pointerType: "mouse", clientX: 1, clientY: 1,
+    ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+    composedPath: () => [f1.outer], preventDefault() {}, stopImmediatePropagation() {}
+  });
+  const editorHost = page.documentElement.children.find(c => c.classList.contains("texpeel-editor"));
+  assert.ok(editorHost);
+  const initialLeft = editorHost.style.left;
+  const initialTop = editorHost.style.top;
+  assert.equal(editorHost.hasAttribute("data-out-of-view"), false);
+
+  editorHost.shadowRoot.querySelector("textarea").value = "b";
+  editorHost.shadowRoot.querySelector("button.primary").dispatchEvent({ type: "click" });
+  await new Promise(r => setTimeout(r, 15));
+
+  for (const obs of page.observers) obs.trigger();
+  page.flushRaf();
+  assert.equal(page.rafs.length, 0);
+  assert.equal(editorHost.hasAttribute("data-out-of-view"), false);
+  assert.equal(editorHost.style.left, initialLeft);
+  assert.equal(editorHost.style.top, initialTop);
+
+  releaseTeardown();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(editorHost.isConnected, false);
+  const nextNode = f1.script.previousElementSibling;
+  assert.equal(nextNode.textContent, "b");
+  page.api.editHolds.get(nextNode)?.disconnect();
+
+  mode = "error";
+  page.fire("contextmenu", {
+    button: 0, detail: 1, pointerId: 1, pointerType: "mouse", clientX: 1, clientY: 1,
+    ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+    composedPath: () => [nextNode], preventDefault() {}, stopImmediatePropagation() {}
+  });
+  const errHost = page.documentElement.children.find(c => c.classList.contains("texpeel-editor"));
+  assert.ok(errHost);
+  errHost.shadowRoot.querySelector("textarea").value = "bad";
+  errHost.shadowRoot.querySelector("button.primary").dispatchEvent({ type: "click" });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(errHost.isConnected, true);
+  assert.equal(errHost.shadowRoot.querySelector("[role=alert]").hidden, false);
+  assert.equal(errHost.shadowRoot.querySelector("[role=alert]").textContent, "Syntax failure");
+  assert.ok(page.rafs.length > 0);
+  page.flushRaf();
 });

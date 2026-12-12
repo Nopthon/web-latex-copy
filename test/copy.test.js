@@ -406,3 +406,40 @@ test("selection copy finds formulas nested inside descendant ShadowRoot", () => 
   assert.equal(event.defaultPrevented, true);
   assert.equal(stored.get("text/plain"), "see $a^2$");
 });
+
+test("selection copy converts Wikipedia Parsoid MathML inline and block formulas into Markdown", () => {
+  const root = make("div");
+  const p = make("p");
+  const inline = make("math", {
+    "data-mw": JSON.stringify({ name: "math", attrs: {}, body: { extsrc: "f(x) = e^{-x^2}" } })
+  }, ["mwe-math-element", "mwe-math-element-inline"]);
+  adopt(inline, text("f(x) = e^{-x²}"));
+  const block = make("math", {
+    "data-mw": JSON.stringify({ name: "math", attrs: { display: "block" }, body: { extsrc: "I = \\sqrt{\\pi}" } })
+  }, ["mwe-math-element", "mwe-math-element-block"]);
+  adopt(block, text("I = √π"));
+  adopt(p, text("Function "));
+  adopt(p, inline);
+  adopt(p, text(" gives:"));
+  adopt(root, p);
+  adopt(root, block);
+
+  assert.equal(copied(root), "Function $f(x) = e^{-x^2}$ gives:\n\n$$\nI = \\sqrt{\\pi}\n$$");
+});
+
+test("selection copy emits Wikipedia client-side MathJax formula once and skips mwe-math-mathml-a11y", () => {
+  const p = make("p");
+  const a11y = make("span", {}, ["mwe-math-mathml-a11y"]);
+  const math = make("math", {
+    "data-mw": JSON.stringify({ name: "math", attrs: {}, body: { extsrc: "e^{-x^2}" } })
+  }, ["mwe-math-element", "mwe-math-element-inline", "mathjax_ignore"]);
+  adopt(math, text("e^{-x²}"));
+  adopt(a11y, math);
+  const mjx = make("mjx-container", { jax: "SVG" }, ["MathJax"]);
+  adopt(p, text("See "));
+  adopt(p, a11y);
+  adopt(p, mjx);
+  adopt(p, text("."));
+
+  assert.equal(copied(p), "See $e^{-x^2}$.");
+});

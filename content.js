@@ -6,18 +6,22 @@
   const MJX2 = ".MathJax_Display,.MathJax,.MathJax_SVG_Display,.MathJax_SVG";
   const MATH = `${KATEX},mjx-container,${MJX2},math,.math-inline,.math-block,.mwe-math-element,[data-latex],[data-tex],${SVG_MATH}`;
   const TEX = 'annotation[encoding="application/x-tex"],annotation[encoding="application/x-latex"]';
-  const SKIP = "script,style,noscript,template,.MathJax_Preview,mjx-assistive-mml";
+  const SKIP = "script,style,noscript,template,.MathJax_Preview,mjx-assistive-mml,.mwe-math-mathml-a11y";
   const EDITOR = "input,textarea,select";
-  const IGNORE_UI = `${SKIP},${EDITOR},button,.texpeel-editor,.texpeel-toast`;
+  const IGNORE_UI = `${SKIP},${EDITOR},button,.texpeel-editor,.texpeel-toast,.texpeel-highlight`;
   const JSON_SCRIPT = 'script[type="application/json"],script[type="application/ld+json"]';
   const INTERACTIVE = `${EDITOR},button,a[href],label,summary,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="option"],[role="checkbox"],[role="switch"],[role="radio"]`;
   let pendingCopy = null;
   let press = null;
   let hovered = null;
+  let hoverBox = null;
+  let hoverClips = [];
+  let hoverRaf = 0;
   let toast = null;
   let requestId = 0;
   const openEditors = new Map();
   const editors = new WeakMap();
+  const pendingScratch = new WeakMap();
   const embeddedSources = new WeakMap();
   const pageRenderers = new WeakMap();
   // The markup and source a formula had before this extension touched it, kept
@@ -28,6 +32,10 @@
   let pinnedKatex = null;
   let pinnedMathJax2 = null;
   const pinnedMathJax = Object.create(null);
+  const pageMacros = Object.create(null);
+  let pageMacroCount = 0;
+  const formulaMacros = new WeakMap();
+  const wrappedKatex = new WeakSet();
   const editHolds = new WeakMap();
   let editWriting = 0;
 
@@ -48,7 +56,7 @@
   }
 
   function parentOf(node) {
-    return node.parentElement || node.getRootNode().host || null;
+    return node.parentElement || node.getRootNode?.()?.host || null;
   }
 
   function shadowContains(root, target) {
@@ -187,11 +195,117 @@
     return htmlParser.parseFromString(html, "text/html").body;
   }
 
+  function sanitizeMacros(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const out = Object.create(null);
+    let count = 0;
+    for (const key of Object.keys(raw)) {
+      if (!key.startsWith("\\") || key.length > 64) continue;
+      const val = ownValue(raw, key);
+      if (typeof val !== "string" || val.length > 2000) continue;
+      out[key] = val;
+      if (++count >= 200) break;
+    }
+    return count ? out : null;
+  }
+
+  function recordKatexMacros(raw, container) {
+    const clean = sanitizeMacros(raw);
+    if (!clean) return;
+    for (const key of Object.keys(clean)) {
+      if (!(key in pageMacros) && pageMacroCount >= 250) break;
+      if (!(key in pageMacros)) pageMacroCount++;
+      pageMacros[key] = clean[key];
+    }
+    if (container?.nodeType === Node.ELEMENT_NODE) {
+      let scoped = formulaMacros.get(container);
+      if (!scoped) {
+        scoped = Object.create(null);
+        formulaMacros.set(container, scoped);
+      }
+      for (const key of Object.keys(clean)) scoped[key] = clean[key];
+    }
+  }
+
+  function macrosFor(node) {
+    const merged = Object.create(null);
+    let count = 0;
+    const add = map => {
+      if (!map) return;
+      for (const key of Object.keys(map)) {
+        if (!(key in merged) && count >= 250) break;
+        if (!(key in merged)) count++;
+        merged[key] = map[key];
+      }
+    };
+    add(pageMacros);
+    if (node) {
+      for (const { props } of formulaOwners(node)) {
+        if (!props || typeof props !== "object") continue;
+        add(sanitizeMacros(ownValue(props, "macros")));
+        add(sanitizeMacros(ownValue(ownValue(props, "options"), "macros")));
+      }
+      const chain = [];
+      for (let cur = node, depth = 0; cur && depth < 4; cur = parentOf(cur), depth++) chain.push(cur);
+      for (let i = chain.length - 1; i >= 0; i--) add(formulaMacros.get(chain[i]));
+    }
+    return count ? { ...merged } : null;
+  }
+
+  function wrapKatex(candidate) {
+    if (!candidate || (typeof candidate !== "object" && typeof candidate !== "function") || wrappedKatex.has(candidate)) {
+      return candidate;
+    }
+    wrappedKatex.add(candidate);
+    for (const fnName of ["render", "renderToString"]) {
+      const orig = candidate[fnName];
+      if (typeof orig !== "function") continue;
+      try {
+        candidate[fnName] = function (...args) {
+          const opts = fnName === "render" ? args[2] : args[1];
+          const targetEl = fnName === "render" ? args[1] : null;
+          try {
+            return orig.apply(this, args);
+          } finally {
+            if (!editWriting && opts && typeof opts === "object" && opts.macros) {
+              recordKatexMacros(opts.macros, targetEl);
+            }
+          }
+        };
+      } catch { /* Leave frozen or non-writable methods untouched. */ }
+    }
+    return candidate;
+  }
+
+  function installKatexHook() {
+    try {
+      const desc = Object.getOwnPropertyDescriptor(window, "katex");
+      if (desc && desc.configurable === false) {
+        if (window.katex) wrapKatex(window.katex);
+        return;
+      }
+      let current = window.katex ? wrapKatex(window.katex) : undefined;
+      Object.defineProperty(window, "katex", {
+        configurable: true,
+        enumerable: current !== undefined,
+        get() { return current; },
+        set(value) { current = wrapKatex(value); }
+      });
+    } catch {
+      if (window.katex) wrapKatex(window.katex);
+    }
+  }
+  installKatexHook();
+
   function sourceFitsNode(node, tex, display) {
     const katex = katexApi(privateKatex(node) || window.katex);
     if (!katex) return false;
     try {
-      const html = katex.renderToString(tex, { displayMode: display, throwOnError: true, output: "html", trust: false });
+      const macros = macrosFor(node);
+      const html = katex.renderToString(tex, {
+        displayMode: display, throwOnError: true, strict: "ignore", output: "html", trust: false,
+        ...(macros ? { macros } : {})
+      });
       const body = parseHtml(`<body>${html}`);
       const visual = node.querySelector(".katex-html") || node;
       return textSignature(body.textContent) === textSignature(visual.textContent);
@@ -209,7 +323,7 @@
     if (!candidate || typeof candidate.render !== "function" || typeof candidate.renderToString !== "function") return null;
     let html;
     try {
-      html = candidate.renderToString("1", { throwOnError: true, trust: false, output: "html" });
+      html = candidate.renderToString("1", { throwOnError: true, strict: "ignore", trust: false, output: "html" });
     } catch {
       return null;
     }
@@ -237,9 +351,10 @@
     if (pinnedMathJax[method]) return pinnedMathJax[method];
     const live = owner?.[method];
     if (typeof live !== "function") return null;
+    const probe = method.startsWith("mathml") ? '<math xmlns="http://www.w3.org/1998/Math/MathML"><mn>1</mn></math>' : "1";
     let result;
     try {
-      result = await live.call(owner, "1", { display: false });
+      result = await live.call(owner, probe, { display: false });
     } catch {
       return null;
     }
@@ -387,6 +502,7 @@
         for (const candidate of [value, value && ownValue(value, "current")]) {
           if (candidate && typeof ownValue(candidate, "renderToString") === "function" &&
               typeof ownValue(candidate, "render") === "function" && typeof ownValue(candidate, "version") === "string") {
+            wrapKatex(candidate);
             pageRenderers.set(node, candidate);
             return candidate;
           }
@@ -666,6 +782,39 @@
       : setTimeout(run, 300);
   }
 
+  function parseMediaWikiData(raw) {
+    if (!raw) return null;
+    try {
+      const mw = JSON.parse(raw);
+      if ((mw?.name !== "math" && mw?.name !== "chem") || typeof mw?.body?.extsrc !== "string") return null;
+      const tex = mw.body.extsrc.trim().replace(/^\{\\displaystyle\s+([\s\S]*)\}$/, "$1").trim();
+      if (!tex) return null;
+      const isChem = mw.name === "chem" || Object.prototype.hasOwnProperty.call(mw.attrs || {}, "chem");
+      return isChem && !/^\\ce\b/.test(tex) ? `\\ce{${tex}}` : tex;
+    } catch {
+      return null;
+    }
+  }
+
+  function mediaWikiSource(node, siblingScope = node.parentElement) {
+    const own = parseMediaWikiData(node.getAttribute("data-mw"));
+    if (own) return own;
+    const about = node.getAttribute("about");
+    if (about && siblingScope) {
+      for (const sibling of siblingScope.children || []) {
+        if (sibling === node || sibling.getAttribute?.("about") !== about) continue;
+        const shared = parseMediaWikiData(sibling.getAttribute("data-mw"));
+        if (shared) return shared;
+      }
+    }
+    if (!node.matches(".mwe-math-element")) return null;
+    const img = node.querySelector("img.mwe-math-fallback-image-inline,img.mwe-math-fallback-image-display,img[alt]");
+    const alt = img?.getAttribute("alt") ??
+      node.getAttribute("alttext") ??
+      node.querySelector("math[alttext]")?.getAttribute("alttext");
+    return alt?.trim() ? alt.trim().replace(/^\{\\displaystyle\s+([\s\S]*)\}$/, "$1").trim() : null;
+  }
+
   function inlineSourceAttribute(node) {
     const direct = node.getAttribute("data-latex") ??
       node.getAttribute("data-tex") ??
@@ -673,10 +822,9 @@
       node.getAttribute("data-equation") ??
       (node.matches(".math-inline,.math-block") ? node.getAttribute("math") : null);
     if (direct?.trim()) return direct;
-    if (node.matches(".mwe-math-element")) {
-      const img = node.querySelector("img.mwe-math-fallback-image-inline,img.mwe-math-fallback-image-display,img[alt]");
-      const alt = img?.getAttribute("alt");
-      if (alt?.trim()) return alt.replace(/^\{\\displaystyle\s+([\s\S]*)\}$/, "$1").trim();
+    if (node.matches(".mwe-math-element") || node.localName === "math") {
+      const mw = mediaWikiSource(node);
+      if (mw) return mw;
     }
     return null;
   }
@@ -699,6 +847,14 @@
     let tex = inlineSourceAttribute(node);
     if (!tex?.trim()) tex = node.querySelector(TEX)?.textContent ?? null;
     let display = false;
+    if (!tex?.trim() && node.matches("mjx-container")) {
+      const prev = node.previousElementSibling;
+      const a11y = prev?.matches?.(".mwe-math-mathml-a11y") ? (prev.querySelector("math") || prev) : null;
+      if (a11y) {
+        tex = mediaWikiSource(a11y, node.parentElement) || a11y.querySelector(TEX)?.textContent || null;
+        if (tex?.trim() && needDisplay) display = isDisplay(node) || isDisplay(a11y);
+      }
+    }
     // MathJax 2 retains the input in a script element beside its visual output.
     if (!tex?.trim() && node.matches(MJX2)) {
       try {
@@ -869,9 +1025,9 @@
   }
 
   function isDisplay(node) {
-    return node.matches(".katex-display,.MathJax_Display,.MathJax_SVG_Display,.math-block,.mwe-math-mathml-display") ||
-      !!node.closest(".katex-display,.MathJax_Display,.MathJax_SVG_Display,.math-block") ||
-      !!node.querySelector(".mwe-math-mathml-display,img.mwe-math-fallback-image-display") ||
+    return node.matches(".katex-display,.MathJax_Display,.MathJax_SVG_Display,.math-block,.mwe-math-mathml-display,.mwe-math-element-block") ||
+      !!node.closest(".katex-display,.MathJax_Display,.MathJax_SVG_Display,.math-block,.mwe-math-element-block") ||
+      !!node.querySelector(".mwe-math-mathml-display,.mwe-math-element-block,img.mwe-math-fallback-image-display") ||
       node.getAttribute("display") === "true" || node.getAttribute("display") === "block" ||
       node.getAttribute("data-display") === "true" || [...node.classList].some(name => /(?:^|-)math-display$/.test(name));
   }
@@ -918,7 +1074,7 @@
     const target = element(event.composedPath()[0]);
     if (!target || blockedTarget(target)) return null;
     const node = mathAncestor(target);
-    if (!node) return null;
+    if (!node || !hitVisualBox(node, event)) return null;
     const source = formula(node, mathJaxItems(node));
     // Clicking copies and edits the bare source; only selection copy adds the
     // Markdown delimiters.
@@ -1042,6 +1198,7 @@
       return /chtml/i.test(format || "") ? "mathjax-chtml" : "mathjax-svg";
     }
     if (node.matches(SVG_MATH)) return "svg";
+    if (node.localName === "math" || (node.matches(".mwe-math-element") && node.querySelector("math"))) return "mathml";
     if (window.katex?.render) return "katex";
     if (window.MathJax?.tex2chtmlPromise) return "mathjax-chtml";
     if (window.MathJax?.tex2svgPromise) return "mathjax-svg";
@@ -1066,6 +1223,61 @@
     };
   }
 
+  function unionRects(nodes) {
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const el of nodes) {
+      const r = el?.getBoundingClientRect?.();
+      if (!r || (r.width <= 0 && r.height <= 0)) continue;
+      left = Math.min(left, r.left);
+      top = Math.min(top, r.top);
+      right = Math.max(right, r.right);
+      bottom = Math.max(bottom, r.bottom);
+    }
+    if (!Number.isFinite(left)) return null;
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  }
+
+  function visualRect(node) {
+    if (!node?.getBoundingClientRect) return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    const katexHtml = node.querySelector?.(".katex-html");
+    if (katexHtml) {
+      const direct = [...(katexHtml.children || [])].filter(c => c.classList?.contains("base") || c.classList?.contains("katex-base"));
+      const box = unionRects(direct.length ? direct : (katexHtml.querySelectorAll?.(".base,.katex-base") || []));
+      if (box) return box;
+    }
+    const mjx = node.matches?.("mjx-container") ? node : node.querySelector?.("mjx-container");
+    if (mjx) {
+      const inner = [...(mjx.children || [])].find(c => c.localName === "svg" || c.localName === "mjx-math") || mjx.querySelector?.("svg,mjx-math");
+      const box = inner && unionRects([inner]);
+      if (box) return box;
+    }
+    if (node.matches?.(MJX2)) {
+      const inner = node.querySelector?.("svg,.math,nobr");
+      const box = inner && unionRects([inner]);
+      if (box) return box;
+    }
+    const math = node.localName === "math" ? node : node.querySelector?.("math");
+    if (math) {
+      const container = [...(math.children || [])].find(c => c.localName === "semantics") || math;
+      const parts = [...(container.children || [])].filter(c => c.localName !== "annotation" && c.localName !== "annotation-xml");
+      const box = unionRects(parts);
+      if (box) return box;
+    }
+    return node.getBoundingClientRect();
+  }
+
+  function hitVisualBox(node, event) {
+    const x = event?.clientX, y = event?.clientY;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return true;
+    const ar = node.getBoundingClientRect?.();
+    const vr = visualRect(node);
+    if (!ar || !vr || vr.width <= 0 || vr.height <= 0) return true;
+    if (ar.width - vr.width <= 12) return true;
+    if (x < ar.left || x > ar.right || y < ar.top || y > ar.bottom) return true;
+    const padX = 8, padY = 6;
+    return x >= vr.left - padX && x <= vr.right + padX && y >= vr.top - padY && y <= vr.bottom + padY;
+  }
+
   function feedback(node, text) {
     if (!node.isConnected) return;
     toast?.remove();
@@ -1075,7 +1287,7 @@
     host.setAttribute("role", "status");
     host.setAttribute("aria-live", "polite");
     host.setAttribute("data-theme", darkTheme(node) ? "dark" : "light");
-    const rect = node.getBoundingClientRect();
+    const rect = visualRect(node);
     host.style.left = `${Math.max(42, Math.min(innerWidth - 42, rect.left + rect.width / 2))}px`;
     host.style.top = `${Math.max(32, rect.top - 7)}px`;
     const shadow = shadowUI(host, "toast", TOAST_CSS);
@@ -1086,34 +1298,114 @@
     setTimeout(() => { host.remove(); if (toast === host) toast = null; }, 950);
   }
 
+  function computeHoverClips(node) {
+    const out = [];
+    if (!node || typeof getComputedStyle !== "function" || !document.documentElement) return out;
+    try {
+      const rootStyle = getComputedStyle(document.documentElement);
+      const bodyStyle = document.body && getComputedStyle(document.body);
+      for (let cur = parentOf(node); cur; cur = parentOf(cur)) {
+        const style = getComputedStyle(cur);
+        const clip = elementClipsOverflow(cur, style, {
+          root: document.documentElement, body: document.body, rootStyle, bodyStyle
+        });
+        if (clip.x || clip.y) out.push({ node: cur, x: clip.x, y: clip.y });
+      }
+    } catch { /* Ignore incomplete DOM nodes in tests. */ }
+    return out;
+  }
+
+  function placeHover() {
+    if (!hovered || !hovered.isConnected || openEditors.has(hovered) || !document.documentElement) {
+      hoverBox?.remove();
+      hoverBox = null;
+      return;
+    }
+    const r = visualRect(hovered);
+    const vw = document.documentElement.clientWidth || innerWidth;
+    const vh = document.documentElement.clientHeight || innerHeight;
+    if (!r || r.width <= 0 || r.height <= 0) {
+      hoverBox?.remove();
+      hoverBox = null;
+      return;
+    }
+    let left = Math.max(0, r.left - 3);
+    let top = Math.max(0, r.top - 2);
+    let right = Math.min(vw, r.right + 3);
+    let bottom = Math.min(vh, r.bottom + 2);
+    for (const clip of hoverClips) {
+      const box = clip.node.getBoundingClientRect?.();
+      if (!box) continue;
+      if (clip.x) { left = Math.max(left, box.left); right = Math.min(right, box.right); }
+      if (clip.y) { top = Math.max(top, box.top); bottom = Math.min(bottom, box.bottom); }
+    }
+    if (right <= left || bottom <= top) {
+      hoverBox?.remove();
+      hoverBox = null;
+      return;
+    }
+    if (!hoverBox || !hoverBox.isConnected) {
+      hoverBox = document.createElement("span");
+      hoverBox.className = "texpeel-highlight mathjax_ignore tex2jax_ignore";
+      hoverBox.setAttribute("aria-hidden", "true");
+      document.documentElement.append(hoverBox);
+    }
+    hoverBox.dataset.theme = darkTheme(hovered) ? "dark" : "light";
+    hoverBox.style.left = `${left.toFixed(1)}px`;
+    hoverBox.style.top = `${top.toFixed(1)}px`;
+    hoverBox.style.width = `${(right - left).toFixed(1)}px`;
+    hoverBox.style.height = `${(bottom - top).toFixed(1)}px`;
+  }
+
+  function scheduleHover() {
+    if (!hovered || hoverRaf) return;
+    hoverRaf = requestAnimationFrame(() => {
+      hoverRaf = 0;
+      placeHover();
+    });
+  }
+
   function setHover(node) {
     if (node === hovered) return;
     hovered?.classList.remove("texpeel-hover");
     hovered = node;
     hovered?.classList.add("texpeel-hover");
+    hoverClips = hovered ? computeHoverClips(hovered) : [];
+    placeHover();
   }
 
   window.addEventListener("pointerover", event => {
     if (event.pointerType === "touch") return;
     const target = element(event.composedPath()[0]);
     const node = mathAncestor(target);
-    if (node === hovered) return;
     if (node && !hasInlineSource(node)) watchSources();
-    setHover(node && !blockedTarget(target) ? node : null);
+    const next = node && !blockedTarget(target) && hitVisualBox(node, event) ? node : null;
+    if (next !== hovered) setHover(next);
   }, true);
   window.addEventListener("pointerout", event => {
     if (event.pointerType === "touch") return;
     if (hovered && mathAncestor(event.relatedTarget) !== hovered) setHover(null);
   }, true);
+  window.addEventListener("scroll", scheduleHover, { capture: true, passive: true });
+  window.addEventListener("resize", scheduleHover, { passive: true });
+  window.addEventListener("blur", () => setHover(null));
+  document.addEventListener("pointerleave", () => setHover(null));
 
   function clearFallbackData(target) {
     if (!target?.dataset) return;
-    for (const key of ["Request", "Display", "Fleqn", "Leqno", "Output", "Status", "Error", "Tex"]) {
+    for (const key of ["Request", "Display", "Fleqn", "Leqno", "Output", "Macros", "Status", "Error", "Tex"]) {
       delete target.dataset[`texpeel${key}`];
     }
   }
 
   function cancelFallbackRender(node) {
+    const scratch = pendingScratch.get(node);
+    if (scratch) {
+      pendingScratch.delete(node);
+      clearFallbackData(scratch);
+      scratch.dispatchEvent?.(new Event("texpeel-rendered"));
+      scratch.remove?.();
+    }
     for (const target of [node, node?.querySelector?.(KATEX)]) {
       if (target?.dataset?.texpeelRequest !== undefined) {
         clearFallbackData(target);
@@ -1169,18 +1461,56 @@
     }
   }
 
+  async function renderKatexMathML(owner, tex, display, isStale = () => false) {
+    const macros = macrosFor(owner);
+    const katex = katexApi(window.katex);
+    if (katex) {
+      const html = katex.renderToString(tex, {
+        displayMode: display, output: "mathml", throwOnError: true, strict: "ignore", trust: false,
+        ...(macros ? { macros } : {})
+      });
+      if (isStale()) return null;
+      const body = parseHtml(`<body>${html}`);
+      const math = body.querySelector?.("math") || null;
+      const markup = typeof math?.outerHTML === "string" ? math.outerHTML : "";
+      if (!math || /<\s*script\b|javascript:|\bon[a-z]+\s*=/i.test(markup)) {
+        throw new Error("KaTeX did not return usable MathML.");
+      }
+      return math;
+    }
+    const scratch = document.createElement("span");
+    scratch.className = "texpeel-highlight mathjax_ignore tex2jax_ignore";
+    scratch.style.cssText = "display:none!important";
+    scratch.dataset.texpeelTex = tex;
+    scratch.dataset.texpeelDisplay = String(display);
+    scratch.dataset.texpeelOutput = "mathml";
+    if (macros) scratch.dataset.texpeelMacros = JSON.stringify(macros);
+    document.documentElement.append(scratch);
+    pendingScratch.set(owner, scratch);
+    try {
+      await fallbackRender(scratch);
+      if (isStale()) return null;
+      return scratch.querySelector("math") || null;
+    } finally {
+      if (pendingScratch.get(owner) === scratch) pendingScratch.delete(owner);
+      scratch.remove();
+    }
+  }
+
   async function renderEdited(target, source, engine, style, isStale = () => false) {
     if (engine === "katex") {
       const katexTarget = (!target.matches(KATEX) && target.querySelector(KATEX)) || target;
       if (source.display) katexTarget.classList.remove("katex");
       else katexTarget.classList.remove("katex-display");
       const renderer = katexApi(pageRenderers.get(target) || pageRenderers.get(katexTarget) || window.katex);
+      const macros = macrosFor(target) || macrosFor(katexTarget);
       editWriting++;
       try {
         if (renderer) {
           await renderer.render(source.tex, katexTarget, {
-            displayMode: source.display, output: style.output, throwOnError: true, trust: false,
-            fleqn: style.fleqn, leqno: style.leqno
+            displayMode: source.display, output: style.output, throwOnError: true, strict: "ignore", trust: false,
+            fleqn: style.fleqn, leqno: style.leqno,
+            ...(macros ? { macros } : {})
           });
         } else {
           katexTarget.dataset.texpeelTex = source.tex;
@@ -1188,6 +1518,7 @@
           katexTarget.dataset.texpeelFleqn = String(style.fleqn);
           katexTarget.dataset.texpeelLeqno = String(style.leqno);
           katexTarget.dataset.texpeelOutput = style.output;
+          if (macros) katexTarget.dataset.texpeelMacros = JSON.stringify(macros);
           await fallbackRender(katexTarget);
         }
         if (isStale()) return;
@@ -1196,13 +1527,25 @@
         editWriting--;
       }
     } else if (engine.startsWith("mathjax-")) {
-      const preferred = engine === "mathjax-chtml" ? "tex2chtmlPromise" : "tex2svgPromise";
-      const fn = await mathJaxApi(preferred) || await mathJaxApi(preferred === "tex2chtmlPromise" ? "tex2svgPromise" : "tex2chtmlPromise");
+      const preferredTex = engine === "mathjax-chtml" ? "tex2chtmlPromise" : "tex2svgPromise";
+      const altTex = preferredTex === "tex2chtmlPromise" ? "tex2svgPromise" : "tex2chtmlPromise";
+      let fn = await mathJaxApi(preferredTex) || await mathJaxApi(altTex);
+      let inputMode = "tex";
+      if (!fn) {
+        const preferredMml = engine === "mathjax-chtml" ? "mathml2chtmlPromise" : "mathml2svgPromise";
+        const altMml = preferredMml === "mathml2chtmlPromise" ? "mathml2svgPromise" : "mathml2chtmlPromise";
+        fn = await mathJaxApi(preferredMml) || await mathJaxApi(altMml);
+        if (fn) inputMode = "mathml";
+      }
       if (fn) {
         if (isStale()) return;
+        const input = inputMode === "mathml"
+          ? (await renderKatexMathML(target, source.tex, source.display, isStale))?.outerHTML
+          : source.tex;
+        if (!input || isStale()) return;
         editWriting++;
         try {
-          const result = await fn(source.tex, { display: source.display });
+          const result = await fn(input, { display: source.display });
           if (isStale()) return;
           const error = result.querySelector('[data-mml-node="merror"],merror');
           if (error) throw new Error(error.getAttribute("data-mjx-error") || error.textContent || "Invalid formula syntax.");
@@ -1210,7 +1553,13 @@
           target.style.fontSize = style.visualSize;
           if (target.matches("mjx-container")) {
             for (const attr of result.attributes) {
-              if (attr.name !== "style" && target.getAttribute(attr.name) !== attr.value) target.setAttribute(attr.name, attr.value);
+              if (attr.name === "style") continue;
+              let value = attr.value;
+              if (attr.name === "class") {
+                const kept = [...target.classList].filter(name => name.startsWith("texpeel-"));
+                if (kept.length) value = `${value ? `${value} ` : ""}${kept.join(" ")}`;
+              }
+              if (target.getAttribute(attr.name) !== value) target.setAttribute(attr.name, value);
             }
             target.replaceChildren(...result.childNodes);
           } else {
@@ -1255,6 +1604,16 @@
         }
       }
       throw new Error("This page does not expose the matching MathJax rendering API, so this formula cannot be re-rendered in place.");
+    } else if (engine === "mathml") {
+      const math = await renderKatexMathML(target, source.tex, source.display, isStale);
+      if (!math || isStale()) return;
+      const mathTarget = target.localName === "math" ? target : target.querySelector("math") || target;
+      editWriting++;
+      try {
+        mathTarget.replaceChildren(...math.childNodes);
+      } finally {
+        editWriting--;
+      }
     } else {
       throw new Error(engine === "svg" ? "The page does not expose an SVG rendering API, so this formula cannot be re-rendered in place." : "Could not identify the rendering engine for this formula, so it cannot be re-rendered in place.");
     }
@@ -1264,13 +1623,17 @@
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.classList.add("texpeel-connector");
     svg.setAttribute("aria-hidden", "true");
+    const boxFrame = document.createElementNS(svg.namespaceURI, "rect");
+    boxFrame.setAttribute("rx", "4");
+    boxFrame.setAttribute("ry", "4");
     const line = document.createElementNS(svg.namespaceURI, "line");
     const dot = document.createElementNS(svg.namespaceURI, "circle");
     dot.setAttribute("r", "2");
-    svg.append(line, dot);
+    svg.append(boxFrame, line, dot);
     svg.dataset.theme = darkTheme(anchor) ? "dark" : "light";
     document.documentElement.append(svg);
     let stopped = false;
+    let frozen = false;
     let offset = null;
     let drag = null;
     let manual = false;
@@ -1348,7 +1711,7 @@
       svg.toggleAttribute("hidden", !visible);
       return visible;
     };
-    const paint = (r, w, h) => {
+    const paint = (ar, r, w, h) => {
       if (native) {
         const next = `${offset.x},${offset.y}`;
         if (next !== applied) {
@@ -1357,20 +1720,30 @@
           applied = next;
         }
       } else {
-        host.style.setProperty("left", `${r.left + scrollX + offset.x}px`, "important");
-        host.style.setProperty("top", `${r.top + scrollY + offset.y}px`, "important");
-        svg.style.setProperty("left", `${r.left + scrollX}px`, "important");
-        svg.style.setProperty("top", `${r.top + scrollY}px`, "important");
+        host.style.setProperty("left", `${ar.left + scrollX + offset.x}px`, "important");
+        host.style.setProperty("top", `${ar.top + scrollY + offset.y}px`, "important");
+        svg.style.setProperty("left", `${ar.left + scrollX}px`, "important");
+        svg.style.setProperty("top", `${ar.top + scrollY}px`, "important");
+      }
+      const dxA = r.left - ar.left, dyA = r.top - ar.top;
+      if (r.width > 0 && r.height > 0) {
+        boxFrame.removeAttribute("visibility");
+        boxFrame.setAttribute("x", (dxA - 3).toFixed(1));
+        boxFrame.setAttribute("y", (dyA - 2).toFixed(1));
+        boxFrame.setAttribute("width", (r.width + 6).toFixed(1));
+        boxFrame.setAttribute("height", (r.height + 4).toFixed(1));
+      } else {
+        boxFrame.setAttribute("visibility", "hidden");
       }
       const ox = offset.x, oy = offset.y;
       const padA = 3.5;
-      const overlapW = Math.max(0, Math.min(r.width + padA, ox + w) - Math.max(-padA, ox));
-      const overlapH = Math.max(0, Math.min(r.height + padA, oy + h) - Math.max(-padA, oy));
+      const overlapW = Math.max(0, Math.min(dxA + r.width + padA, ox + w) - Math.max(dxA - padA, ox));
+      const overlapH = Math.max(0, Math.min(dyA + r.height + padA, oy + h) - Math.max(dyA - padA, oy));
       if (overlapW > 0 && overlapH > 0) {
         hideConnector();
         return;
       }
-      const cxA = r.width / 2, cyA = r.height / 2;
+      const cxA = dxA + r.width / 2, cyA = dyA + r.height / 2;
       const cxB = ox + w / 2, cyB = oy + h / 2;
       const dx = cxB - cxA, dy = cyB - cyA;
       dot.removeAttribute("visibility");
@@ -1379,8 +1752,8 @@
         Math.abs(dx) > 1e-4 ? hwA / Math.abs(dx) : Infinity,
         Math.abs(dy) > 1e-4 ? hhA / Math.abs(dy) : Infinity
       );
-      const pxA = clamp(cxA + dx * tA, -padA + 1, r.width + padA - 1);
-      const pyA = clamp(cyA + dy * tA, -padA + 1, r.height + padA - 1);
+      const pxA = clamp(cxA + dx * tA, dxA - padA + 1, dxA + r.width + padA - 1);
+      const pyA = clamp(cyA + dy * tA, dyA - padA + 1, dyA + r.height + padA - 1);
       const hwB = w / 2, hhB = h / 2;
       const tB = Math.min(
         Math.abs(dx) > 1e-4 ? hwB / Math.abs(dx) : Infinity,
@@ -1410,20 +1783,21 @@
       return Boolean(scriptNode?.isConnected);
     };
     const place = (fit = false) => {
-      if (stopped) return;
+      if (stopped || frozen) return;
       if (!checkAnchor()) { lost(); return; }
       if (!anchor.isConnected) return;
-      const r = anchor.getBoundingClientRect();
+      const ar = anchor.getBoundingClientRect();
+      const r = visualRect(anchor);
       const { vw, vh, vx, vy } = viewport();
       const w = host.offsetWidth, h = host.offsetHeight, edge = 12, gap = 22;
       if (fit) {
-        const next = `${r.width},${r.height},${w},${h},${vw},${vh}`;
+        const next = `${(r.left - ar.left).toFixed(1)},${(r.top - ar.top).toFixed(1)},${r.width.toFixed(1)},${r.height.toFixed(1)},${w},${h},${vw},${vh}`;
         if (next !== fitDimensions) needsFit = true;
         fitDimensions = next;
       }
       const visible = visibility(r);
       if (!offset || (needsFit && visible && !drag)) {
-        let x = offset ? r.left + offset.x : 0, y = offset ? r.top + offset.y : 0;
+        let x = offset ? ar.left + offset.x : 0, y = offset ? ar.top + offset.y : 0;
         if (!manual) {
           if (vx + vw - r.right - gap - edge >= w) { x = r.right + gap; y = (r.top + r.bottom - h) / 2; }
           else if (r.left - vx - gap - edge >= w) { x = r.left - gap - w; y = (r.top + r.bottom - h) / 2; }
@@ -1450,23 +1824,23 @@
             if (area < best || (area === best && move < distance)) { x = nextX; y = nextY; best = area; distance = move; }
           }
         }
-        offset = { x: x - r.left, y: y - r.top };
+        offset = { x: x - ar.left, y: y - ar.top };
         needsFit = false;
       }
       if (offset && visible && !manual) {
         // Keep an automatically placed panel on screen while its formula moves
         // through the viewport. A manually dragged panel keeps its own offset.
-        const x = clamp(r.left + offset.x, vx + edge, vx + vw - w - edge);
-        const y = clamp(r.top + offset.y, vy + edge, vy + vh - h - edge);
-        if (x !== r.left + offset.x || y !== r.top + offset.y) {
-          offset = { x: x - r.left, y: y - r.top };
+        const x = clamp(ar.left + offset.x, vx + edge, vx + vw - w - edge);
+        const y = clamp(ar.top + offset.y, vy + edge, vy + vh - h - edge);
+        if (x !== ar.left + offset.x || y !== ar.top + offset.y) {
+          offset = { x: x - ar.left, y: y - ar.top };
         }
       }
-      paint(r, w, h);
+      paint(ar, r, w, h);
     };
     let frame = 0, pendingFit = false;
     const schedule = fit => {
-      if (stopped) return;
+      if (stopped || frozen) return;
       pendingFit ||= fit;
       if (frame) return;
       frame = requestAnimationFrame(() => {
@@ -1478,15 +1852,15 @@
       });
     };
     const scrolled = () => {
-      if (stopped) return;
+      if (stopped || frozen) return;
       if (!checkAnchor()) { lost(); return; }
       if (!anchor.isConnected) return;
       if (native && offset) {
-        if (visibility(anchor.getBoundingClientRect()) && needsFit) schedule(true);
+        if (visibility(visualRect(anchor)) && needsFit) schedule(true);
       } else schedule(false);
     };
-    const resized = () => { measure(); schedule(true); };
-    const changed = () => schedule(true);
+    const resized = () => { if (stopped || frozen) return; measure(); schedule(true); };
+    const changed = () => { if (!frozen) schedule(true); };
     const startDrag = event => {
       if (event.button !== 0 || !offset || event.composedPath().some(node => node.matches?.("textarea,input,button,select,a,[role=alert]"))) return;
       // pointerdown on the frame is cancelled so it can drag. Focus the host
@@ -1504,14 +1878,14 @@
       const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
       if (!manual && Math.abs(dx) + Math.abs(dy) < 3) return;
       manual = true;
-      const r = anchor.getBoundingClientRect();
+      const ar = anchor.getBoundingClientRect();
       const w = host.offsetWidth, h = host.offsetHeight;
       const { vw, vh, vx, vy } = viewport();
       offset = {
-        x: clamp(drag.ax + drag.ox + dx, vx + 8, vx + vw - w - 8) - r.left,
-        y: clamp(drag.ay + drag.oy + dy, vy + 8, vy + vh - h - 8) - r.top
+        x: clamp(drag.ax + drag.ox + dx, vx + 8, vx + vw - w - 8) - ar.left,
+        y: clamp(drag.ay + drag.oy + dy, vy + 8, vy + vh - h - 8) - ar.top
       };
-      paint(r, w, h);
+      paint(ar, visualRect(anchor), w, h);
       event.preventDefault();
       event.stopPropagation();
     };
@@ -1580,9 +1954,18 @@
       if (observedParent) { try { observer.observe(observedParent); } catch {} }
       changes.disconnect();
       for (let node = anchor; node; node = node.parentNode || node.host) changes.observe(node, { childList: true });
-      schedule(true);
+      if (!frozen) schedule(true);
     };
-    return { connector: svg, disconnect, reanchor };
+    const freeze = active => {
+      frozen = Boolean(active);
+      if (frozen) {
+        if (frame) { cancelAnimationFrame(frame); frame = 0; }
+        pendingFit = false;
+      } else if (!stopped) {
+        schedule(true);
+      }
+    };
+    return { connector: svg, disconnect, reanchor, refresh: () => schedule(true), freeze };
   }
 
   function stackEditors() {
@@ -1699,6 +2082,13 @@
     [hidden]{display:none!important}
   `;
 
+  function formatRenderError(cause) {
+    const msg = cause?.message || "Could not render this formula.";
+    const match = msg.match(/Undefined control sequence:\s*(\\[a-zA-Z@]+)/);
+    if (!match) return msg;
+    return `${msg}\nHint: ${match[1]} may be a page-defined custom macro or unsupported extension. Expand it to standard LaTeX or define it inline (e.g. \\def${match[1]}{...}).`;
+  }
+
   function editFormula(hit) {
     const existing = openEditors.get(hit.node);
     if (existing) { existing.focus(); return; }
@@ -1729,15 +2119,19 @@
     const header = document.createElement("header");
     const meta = document.createElement("div");
     meta.className = "meta";
-    const isLive = engine === "katex";
-    const canRender = isLive || (engine.startsWith("mathjax-") && Boolean(
+    const hasMathJaxV3 = engine.startsWith("mathjax-") && Boolean(
       pinnedMathJax.tex2chtmlPromise || pinnedMathJax.tex2svgPromise ||
+      pinnedMathJax.mathml2chtmlPromise || pinnedMathJax.mathml2svgPromise ||
       window.MathJax?.tex2chtmlPromise || window.MathJax?.tex2svgPromise ||
-      (window.MathJax?.Hub?.Queue && mathJax2Entry(original, window.MathJax.Hub).jax?.Text)
+      window.MathJax?.mathml2chtmlPromise || window.MathJax?.mathml2svgPromise
+    );
+    const isLive = engine === "katex" || engine === "mathml" || hasMathJaxV3;
+    const canRender = isLive || (engine.startsWith("mathjax-") && Boolean(
+      window.MathJax?.Hub?.Queue && mathJax2Entry(original, window.MathJax.Hub).jax?.Text
     ));
     const title = document.createElement("span");
     title.className = "title";
-    title.textContent = engine === "katex" ? "KaTeX" : engine.startsWith("mathjax-") ? "MathJax" : "LaTeX";
+    title.textContent = engine === "katex" ? "KaTeX" : engine.startsWith("mathjax-") ? "MathJax" : engine === "mathml" ? "MathML" : "LaTeX";
     const badge = document.createElement("span");
     badge.className = "badge";
     badge.textContent = hit.math.display ? "Block formula" : "Inline formula";
@@ -1822,7 +2216,7 @@
     let painting = false;
     let paintAgain = false;
     const cancelFallback = () => { if (painting) cancelFallbackRender(original); };
-    const paint = async () => {
+    const paint = async (keepFrozen = false) => {
       const token = ++paintToken;
       const source = normalize({ tex: input.value, display });
       if (!source.tex.trim()) {
@@ -1844,9 +2238,13 @@
         original = nextTarget;
       };
       const previousTarget = original;
+      tether?.freeze(true);
       try {
         const nextTarget = await renderEdited(original, source, engine, style, () => token !== paintToken);
-        if (token !== paintToken) return false;
+        if (token !== paintToken) {
+          if (!keepFrozen) tether?.freeze(false);
+          return false;
+        }
         adoptTarget(nextTarget);
         if (previousTarget !== original) {
           editedSources.delete(previousTarget);
@@ -1855,15 +2253,20 @@
         editedSources.set(original, source);
         syncRestore();
         holdEdited(original, source, pristine, engine, style);
+        if (!keepFrozen) tether?.freeze(false);
         if (isLive && shadow.activeElement !== input) input.focus({ preventScroll: true });
         error.hidden = true;
         return true;
       } catch (cause) {
-        if (token !== paintToken) return false;
+        if (token !== paintToken) {
+          if (!keepFrozen) tether?.freeze(false);
+          return false;
+        }
         if (cause?.nextTarget) adoptTarget(cause.nextTarget);
         restoreFormula(original, backup);
+        tether?.freeze(false);
         if (shadow.activeElement !== input) input.focus({ preventScroll: true });
-        error.textContent = cause.message || "Could not render this formula.";
+        error.textContent = formatRenderError(cause);
         error.hidden = false;
         return false;
       }
@@ -1881,7 +2284,7 @@
           if (paintAgain) { paintAgain = false; schedulePaint(); }
         }
       };
-      paintTimer = setTimeout(run, 180);
+      paintTimer = setTimeout(run, hasMathJaxV3 ? 300 : 180);
     };
     const commit = async () => {
       if (disposed || painting) return;
@@ -1893,11 +2296,15 @@
       }
       painting = true;
       if (renderBtn) renderBtn.disabled = true;
+      tether?.freeze(true);
       try {
-        if (await paint()) close();
+        if (await paint(true)) close();
       } finally {
         painting = false;
-        if (renderBtn && !disposed) renderBtn.disabled = false;
+        if (!disposed) {
+          tether?.freeze(false);
+          if (renderBtn) renderBtn.disabled = false;
+        }
       }
     };
     input.addEventListener("input", () => {
@@ -2052,11 +2459,21 @@
   }, true);
 
   window.addEventListener("pointermove", event => {
+    if (!press && event.pointerType !== "touch") {
+      if (hovered && !hitVisualBox(hovered, event)) {
+        setHover(null);
+      } else if (!hovered) {
+        const target = element(event.composedPath()[0]);
+        const node = mathAncestor(target);
+        if (node && !blockedTarget(target) && hitVisualBox(node, event)) setHover(node);
+      }
+    }
     if (!press || event.pointerId !== press.id) return;
     const limit = press.isTouch ? 10 : 4;
     if ((press.isTouch || (event.buttons & 1)) &&
         (Math.abs(event.clientX - press.x) > limit || Math.abs(event.clientY - press.y) > limit)) {
       press.dragged = true;
+      setHover(null);
       clearPressTimer();
     }
   }, true);
@@ -2477,6 +2894,6 @@
   // Optional hook for the local Node fixtures. It is inert unless a test page
   // installs the callback before this script runs.
   if (typeof globalThis.__texpeelTestHook === "function") {
-    globalThis.__texpeelTestHook({ markdownMath, pageSignature, sourceSignature, normalize, delimit, chooseOwnerSource, katexApi, katexMarkupSafe, mathJaxApi, mathJaxNodeSafe, rememberMathJax2, queueMathJax2Text, renderEdited, holdEdited, editHolds, frameworkReset, elementClipsOverflow, hasInlineSource, needsPageSources, scriptMarkdown, darkTheme, containsMath, serialize });
+    globalThis.__texpeelTestHook({ markdownMath, pageSignature, sourceSignature, normalize, delimit, chooseOwnerSource, katexApi, katexMarkupSafe, mathJaxApi, mathJaxNodeSafe, rememberMathJax2, queueMathJax2Text, renderEdited, holdEdited, editHolds, frameworkReset, elementClipsOverflow, hasInlineSource, needsPageSources, scriptMarkdown, darkTheme, containsMath, serialize, visualRect, hitVisualBox, macrosFor, formatRenderError });
   }
 })();

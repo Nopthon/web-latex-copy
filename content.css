@@ -1,12 +1,18 @@
-.texpeel-hover, .texpeel-editing {
-  background-color: rgba(100, 116, 139, 0.06) !important;
-  outline: 1px solid rgba(100, 116, 139, 0.22) !important;
-  outline-offset: 2px !important;
-  border-radius: 4px !important;
-  -webkit-box-decoration-break: clone !important;
-  box-decoration-break: clone !important;
-}
 .texpeel-hover, .texpeel-hover * { cursor: default !important; }
+.texpeel-highlight {
+  all: initial;
+  position: fixed !important;
+  z-index: 2147483644 !important;
+  pointer-events: none !important;
+  box-sizing: border-box !important;
+  border-radius: 4px !important;
+  background-color: rgba(100, 116, 139, 0.06) !important;
+  outline: 1px solid rgba(100, 116, 139, 0.24) !important;
+}
+.texpeel-highlight[data-theme="dark"] {
+  background-color: rgba(228, 228, 231, 0.08) !important;
+  outline-color: rgba(228, 228, 231, 0.26) !important;
+}
 .texpeel-toast {
   all: initial;
   position: fixed !important;
@@ -56,8 +62,19 @@
   stroke-width: 1;
   pointer-events: none !important;
 }
+.texpeel-connector rect {
+  fill: rgba(100, 116, 139, 0.06) !important;
+  stroke: rgba(100, 116, 139, 0.28) !important;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none !important;
+}
 .texpeel-connector[data-theme="dark"] line {
   stroke: rgba(228, 228, 231, 0.32) !important;
+}
+.texpeel-connector[data-theme="dark"] rect {
+  fill: rgba(228, 228, 231, 0.08) !important;
+  stroke: rgba(228, 228, 231, 0.3) !important;
 }
 .texpeel-connector[data-theme="dark"] circle {
   fill: rgba(244, 244, 245, 0.85) !important;
