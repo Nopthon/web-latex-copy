@@ -1,0 +1,10 @@
+{
+  "extensionName": {
+    "message": "TeXpeel",
+    "description": "扩展名称。"
+  },
+  "extensionDescription": {
+    "message": "从网页文本中提取 LaTeX 源码，划选复制时保留公式源码，并支持页面内临时编辑与重渲染。",
+    "description": "显示在浏览器扩展商店与管理页的简短介绍。"
+  }
+}

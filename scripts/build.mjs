@@ -23,6 +23,8 @@ const files = [
   "content.css",
   "renderer.js",
   "README.md",
+  path.join("_locales", "en", "messages.json"),
+  path.join("_locales", "zh_CN", "messages.json"),
   path.join("icons", "icon-16.png"),
   path.join("icons", "icon-32.png"),
   path.join("icons", "icon-48.png"),

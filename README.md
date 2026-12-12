@@ -6,10 +6,10 @@
     从网页文本中提取 LaTeX 源码，划选复制时保留公式源码，并支持页面内临时编辑与重渲染。
   </p>
   <p>
+    <a href="https://microsoftedge.microsoft.com/addons/detail/texpeel/elmdojohhkdpgaccfpmdmneiocehmjfo"><img src="https://img.shields.io/badge/Edge%20Add--ons-Install-0078D7?style=flat-square&logo=microsoftedge&logoColor=white" alt="Edge Add-ons" /></a>
+    <a href="https://addons.mozilla.org/firefox/addon/texpeel/"><img src="https://img.shields.io/badge/Firefox%20Add--ons-Install-FF7139?style=flat-square&logo=firefox&logoColor=white" alt="Firefox Add-ons" /></a>
     <a href="https://github.com/Nopthon/TeXpeel/releases"><img src="https://img.shields.io/github/v/release/Nopthon/TeXpeel?style=flat-square&color=111B2E" alt="Release" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/Nopthon/TeXpeel?style=flat-square&color=425065" alt="License" /></a>
-    <img src="https://img.shields.io/badge/Chromium-111%2B-4285F4?style=flat-square&logo=googlechrome&logoColor=white" alt="Chromium 111+" />
-    <img src="https://img.shields.io/badge/Firefox-140%2B-FF7139?style=flat-square&logo=firefox&logoColor=white" alt="Firefox 140+" />
   </p>
   <p>
     <a href="#english">English</a> · <a href="#中文">中文</a> · <a href="https://github.com/Nopthon/TeXpeel/releases">Releases</a> · <a href="PRIVACY.md">Privacy</a>
@@ -55,9 +55,9 @@ Inside the floating editor:
 
 ### Install
 
-We're in the process of getting it listed on the Firefox and Edge stores—will add them soon, promise :)
-
-You can also download the unsigned version from Releases.
+- **Microsoft Edge**: Install from [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/texpeel/elmdojohhkdpgaccfpmdmneiocehmjfo).
+- **Firefox**: Install from [Firefox Add-ons (AMO)](https://addons.mozilla.org/firefox/addon/texpeel/).
+- **Manual / Chromium**: Download the latest `.zip` or `.xpi` from [GitHub Releases](https://github.com/Nopthon/TeXpeel/releases).
 
 ---
 
@@ -94,9 +94,9 @@ You can also download the unsigned version from Releases.
 
 ### 安装
 
-正在上架到 Firefox 与 Edge 商店，会补的会补的 :)
-
-你也可以在 Release 下载未签名的版本。
+- **Microsoft Edge**：前往 [Microsoft Edge 加载项商店](https://microsoftedge.microsoft.com/addons/detail/texpeel/elmdojohhkdpgaccfpmdmneiocehmjfo) 直接安装。
+- **Firefox**：前往 [Firefox 附加组件商店 (AMO)](https://addons.mozilla.org/firefox/addon/texpeel/) 直接安装。
+- **手动安装（Chrome / 未签名包）**：前往 [GitHub Releases](https://github.com/Nopthon/TeXpeel/releases) 下载最新 `.zip` 或 `.xpi` 打包文件。
 
 ---
 

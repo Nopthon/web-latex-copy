@@ -9,10 +9,25 @@ const root = path.join(__dirname, "..");
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
 
+function resolveMessage(value, messages) {
+  const match = typeof value === "string" && value.match(/^__MSG_([A-Za-z0-9_@]+)__$/);
+  return match ? messages[match[1]]?.message : value;
+}
+
 test("manifest metadata and version match package and store limits", () => {
   assert.equal(manifest.version, pkg.version);
-  assert.equal(typeof manifest.description, "string");
-  assert.ok(manifest.description.length > 0 && manifest.description.length <= 132);
+  assert.equal(manifest.default_locale, "en");
+  const localesDir = path.join(root, "_locales");
+  const locales = fs.readdirSync(localesDir).sort();
+  assert.deepEqual(locales, ["en", "zh_CN"]);
+  for (const locale of locales) {
+    const messages = JSON.parse(fs.readFileSync(path.join(localesDir, locale, "messages.json"), "utf8"));
+    const name = resolveMessage(manifest.name, messages);
+    const description = resolveMessage(manifest.description, messages);
+    assert.equal(name, "TeXpeel", `Unexpected localized name for ${locale}`);
+    assert.equal(typeof description, "string", `Missing localized description for ${locale}`);
+    assert.ok(description.length > 0 && description.length <= 132, `Invalid description length for ${locale}`);
+  }
 });
 
 test("browser version constraints and Firefox data collection metadata are valid", () => {
@@ -51,6 +66,8 @@ test("dist/texpeel files match root source files byte-for-byte", () => {
     "content.css",
     "renderer.js",
     "README.md",
+    path.join("_locales", "en", "messages.json"),
+    path.join("_locales", "zh_CN", "messages.json"),
     path.join("icons", "icon-16.png"),
     path.join("icons", "icon-32.png"),
     path.join("icons", "icon-48.png"),

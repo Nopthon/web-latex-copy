@@ -1,0 +1,10 @@
+{
+  "extensionName": {
+    "message": "TeXpeel",
+    "description": "Extension name."
+  },
+  "extensionDescription": {
+    "message": "Copy LaTeX from web formulas, keep math intact when selecting text, and edit in place.",
+    "description": "Short description shown in extension stores and browser managers."
+  }
+}
